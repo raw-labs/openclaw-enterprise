@@ -123,12 +123,11 @@ Secret reference switch. The shared `scripts/upgrade-production-images` binds
 this operation mode and helper hashes to recovery evidence and retains its
 live-input, identity, Secret, startup, migration, quiescence and Helm checks.
 
-During the channel transition, the candidate Worker receives a compact list of
-channel targets. An ordinary runtime upgrade also supplies embedded Teams targets
-when the candidate Installation enables the opt-in and managed channel egress.
-The Worker resolves each participating Agent's tenant namespace. In a single
-cluster it uses that namespace for the Gateway. In a two-cluster installation it checks
-the control-plane Gateway namespace after resolving the execution namespace.
+The channel transition sends compact Gateway targets to the candidate Worker.
+Ordinary runtime upgrades include embedded Teams when the Installation opts in
+and enables managed channel egress. The Worker checks the tenant namespace in a
+single cluster. Across clusters, it resolves the execution namespace before
+checking the control-plane Gateway namespace.
 If tenant labels yield no execution namespace, the Worker reads the expected
 name before switching clusters. A foreign or inactive namespace stops the upgrade
 before Agent Stop. Provisioning handles absent namespaces.
@@ -139,11 +138,9 @@ direct-egress predicate as activation. Selectors that depend on generated
 revision or binding values are deferred to activation. The forecast reports
 when the Worker would refuse a rule with unspecified destinations or an IP
 block outside the allowed ranges. The diagnostic includes the Kubernetes
-namespace and a validated policy UID when available. If the target list exceeds
-the preflight Secret's remaining space, the upgrade reports that it skipped the
-forecast. After Agent Stop,
-activation still checks Envoy inspection, ingress, and the actual assigned
-listener, including conflicts.
+namespace and a validated policy UID when available. If the targets exceed
+the preflight Secret's remaining space, the upgrade warns and skips the forecast.
+After Agent Stop, activation checks Envoy inspection, ingress and listener conflicts.
 
 The preflight Secret reserves space for the API Job's complete drafts when they
 fit beside the candidate Installation. The Worker receives channel targets if
