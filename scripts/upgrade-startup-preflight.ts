@@ -477,12 +477,10 @@ function documents(path: string): JsonObject[] {
 // Gathers the helper's per-Agent drafts (one JSON line each: the Agent, its name and its saved
 // Configuration) into separate API and worker inputs. If the API inputs fit beside the
 // Installation, reserve their space before considering the worker's channel targets.
-function drafts([draftsPath, installationPath, outputPath, channelTargetsPath]: [
-  string,
-  string,
-  string,
-  string,
-]): number {
+function drafts(
+  [draftsPath, installationPath, outputPath, channelTargetsPath]: [string, string, string, string],
+  embeddedOnly: boolean,
+): number {
   const agents: AgentDraftIdentity[] = [];
   const configurations: JsonObject = {};
   const channelTargets: JsonObject[] = [];
@@ -500,7 +498,7 @@ function drafts([draftsPath, installationPath, outputPath, channelTargetsPath]: 
     configurations[String(configurationId)] = values;
 
     const channels = object(object(values)?.channels);
-    if (!channelTargetsPath || executionMode !== "dedicated" || !channels) {
+    if (!channelTargetsPath || !channels || (embeddedOnly && executionMode !== "embedded")) {
       continue;
     }
     const channelEntries: [string, JsonObject][] = [];
@@ -513,7 +511,11 @@ function drafts([draftsPath, installationPath, outputPath, channelTargetsPath]: 
       }
       channelEntries.push([provider, enabled === true ? { enabled } : {}]);
     }
-    if (channelEntries.length > 0) {
+    const forecast =
+      executionMode === "embedded"
+        ? channelEntries.some(([provider]) => provider === "msteams")
+        : executionMode === "dedicated" && channelEntries.length > 0;
+    if (forecast) {
       channelTargets.push({
         namespaceId,
         agentId,
@@ -1318,7 +1320,7 @@ function phase([statusPath, jobPath]: [string, string]): string {
 }
 
 type Command =
-  | { action: "drafts"; input: Parameters<typeof drafts>[0] }
+  | { action: "drafts"; input: Parameters<typeof drafts>[0]; embeddedOnly: boolean }
   | { action: "secret"; input: Parameters<typeof secret>[0] }
   | { action: "job" | "identity-job"; input: JobArguments }
   | { action: "migration-mode"; input: Parameters<typeof migrationMode>[0] }
@@ -1364,8 +1366,10 @@ function parseCommand([action, ...input]: string[]): Command {
         ],
       };
     }
-    case "drafts":
-      return { action, input: argumentsOf(input, 4) };
+    case "drafts": {
+      const embeddedOnly = input[0] === "--embedded-only";
+      return { action, input: argumentsOf(embeddedOnly ? input.slice(1) : input, 4), embeddedOnly };
+    }
     case "secret":
       return { action, input: argumentsOf(input, 7) };
     case "child":
@@ -1422,7 +1426,7 @@ function argumentsOf<Length extends number>(input: string[], count: Length): Arg
 function run(command: Command): string | number {
   switch (command.action) {
     case "drafts":
-      return drafts(command.input);
+      return drafts(command.input, command.embeddedOnly);
     case "secret":
       return JSON.stringify(secret(command.input));
     case "job":

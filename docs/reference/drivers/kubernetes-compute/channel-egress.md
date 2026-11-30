@@ -101,6 +101,11 @@ projected credentials. Setting the boolean to false prevents subsequent embedded
 Teams admission and activation. Stop each running trial Agent to withdraw its
 workload and release its listener.
 
+Before a runtime upgrade redeploys these Agents, the candidate worker checks
+their Gateway network policies. A conflicting direct public egress grant found
+by this check stops the upgrade before Agent Stop. The [channel egress flow](../../../flows/channel-egress.md)
+describes the forecast limits and the checks performed during activation.
+
 ## Upstream proxy configuration
 
 Single-cluster Kubernetes Compute can admit an [Agent Gateway channel proxy](../../agents/network-proxy.md).

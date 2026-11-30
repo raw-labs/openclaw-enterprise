@@ -21,6 +21,7 @@ import {
   kubernetesNamespaceName,
 } from "../../apps/controller/src/drivers/compute/kubernetes/index.ts";
 import { asRecord } from "../../packages/utils/src/objects.ts";
+import { channelEgressOptions } from "../helpers/channel-egress.ts";
 import { continuityNamespace } from "../helpers/production-upgrade-continuity-fixture.ts";
 import {
   assertStoppedBeforeWriters,
@@ -2687,6 +2688,103 @@ exec "$0.fixture" "$@"
       );
     });
   }
+
+  test("an opted-in embedded Teams Agent with conflicting direct egress is refused before Stop", async (t) => {
+    if (skipWithoutHelm(t, realHelm)) {
+      return;
+    }
+    const namespace = kubernetesNamespaceName("ns_test");
+    const uid = "bc905e0c-2706-44f9-9273-ed997018d02d";
+    const hostname = "teams.example.test";
+    // Upgrade the runtime of an existing embedded Agent under its installed Teams opt-in.
+    const f = await fixture(t, {
+      agent: true,
+      inventoryNamespaces: restartInventory().namespaces,
+      chart: {
+        installation: (installation) => {
+          const compute = installation.drivers.compute.configuration;
+          compute.gatewayRouting.channels = { hostname };
+          compute.runtime.proxy = { experimentalEmbeddedChannels: true };
+          compute.runtime.channelEgress = {
+            ...channelEgressOptions,
+            gatewayNamespace: "system",
+            gatewayName: "openclaw-channel-egress",
+            serviceName: "openclaw-channel-egress",
+          };
+          return installation;
+        },
+        values: (values) => ({
+          ...values,
+          channelEgress: { enabled: true, excludedCidrs: channelEgressOptions.excludedCidrs },
+          gatewayRouting: {
+            ...values.gatewayRouting,
+            channels: {
+              enabled: true,
+              hostname,
+              tlsSecretName: "teams-tls",
+              ingressPeers: [{ ipBlock: { cidr: "192.0.2.1/32" } }],
+            },
+          },
+        }),
+      },
+      configurationValues: {
+        cfg_agt_test: {
+          channels: {
+            msteams: {
+              enabled: true,
+              appId: "11111111-1111-4111-8111-111111111111",
+              tenantId: "22222222-2222-4222-8222-222222222222",
+              appPassword: "${MSTEAMS_APP_PASSWORD}",
+            },
+          },
+        },
+      },
+      kubernetesNamespaces: [
+        {
+          metadata: {
+            name: namespace,
+            labels: {
+              "app.kubernetes.io/managed-by": "openclaw-enterprise",
+              "openclaw.dev/namespace": "ns_test",
+            },
+            annotations: { "openclaw.dev/namespace-id": "ns_test" },
+          },
+          status: { phase: "Active" },
+        },
+      ],
+      kubernetesNetworkPolicies: {
+        [namespace]: [
+          {
+            metadata: { name: "extra-gateway-egress", namespace, uid },
+            spec: {
+              policyTypes: ["Egress"],
+              podSelector: {
+                matchLabels: {
+                  "openclaw.dev/agent": "agt_test",
+                  "openclaw.dev/workload-role": "gateway",
+                },
+              },
+              egress: [
+                {
+                  to: [{ ipBlock: { cidr: "0.0.0.0/0" } }],
+                  ports: [{ port: 443, protocol: "TCP" }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const failure = await runForFailure(f.run);
+    assert.ok(
+      failure.stderr.includes(
+        `Inspect NetworkPolicy UID ${uid}. No Agent or OCC writer was stopped.`,
+      ),
+      failure.stderr,
+    );
+    assert.deepEqual(f.stopRequests, []);
+    await assertStoppedBeforeWriters(f);
+  });
 
   for (const [scenario, name, denyAdmission] of [
     [

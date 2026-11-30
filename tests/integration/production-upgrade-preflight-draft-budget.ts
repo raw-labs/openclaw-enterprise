@@ -110,6 +110,7 @@ export function registerUpgradePreflightDraftBudgetTest(repository: string): voi
       { executionMode: "dedicated", channels: {} },
       { executionMode: "dedicated", channels: { slack: { enabled: false }, defaults: {} } },
       { executionMode: "embedded", channels: { slack: { enabled: true } } },
+      { executionMode: "embedded", channels: { msteams: { enabled: false } } },
     ];
     await writeFile(
       drafts,

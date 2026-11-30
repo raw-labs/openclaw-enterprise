@@ -1,7 +1,7 @@
 ---
 created: 2026-11-19
-updated: "2026-11-23"
-last_updated_session: "authoring-run/01a2083c-f35b-7263-8be2-9428a9825a57"
+updated: "2026-11-30"
+last_updated_session: "authoring-run/bd15177c-84ed-47bb-bed9-f3204bbecbdc"
 ---
 
 # Channel egress flow
@@ -123,9 +123,11 @@ Secret reference switch. The shared `scripts/upgrade-production-images` binds
 this operation mode and helper hashes to recovery evidence and retains its
 live-input, identity, Secret, startup, migration, quiescence and Helm checks.
 
-The candidate Worker startup Job receives a compact list of dedicated channel
-targets and resolves each Agent's tenant namespace. In a single cluster it uses
-the tenant namespace for the Gateway. In a two-cluster installation it checks
+During the channel transition, the candidate Worker receives a compact list of
+channel targets. An ordinary runtime upgrade also supplies embedded Teams targets
+when the candidate Installation enables the opt-in and managed channel egress.
+The Worker resolves each participating Agent's tenant namespace. In a single
+cluster it uses that namespace for the Gateway. In a two-cluster installation it checks
 the control-plane Gateway namespace after resolving the execution namespace.
 If tenant labels yield no execution namespace, the Worker reads the expected
 name before switching clusters. A foreign or inactive namespace stops the upgrade
@@ -137,7 +139,9 @@ direct-egress predicate as activation. Selectors that depend on generated
 revision or binding values are deferred to activation. The forecast reports
 when the Worker would refuse a rule with unspecified destinations or an IP
 block outside the allowed ranges. The diagnostic includes the Kubernetes
-namespace and a validated policy UID when available. After Agent Stop,
+namespace and a validated policy UID when available. If the target list exceeds
+the preflight Secret's remaining space, the upgrade reports that it skipped the
+forecast. After Agent Stop,
 activation still checks Envoy inspection, ingress, and the actual assigned
 listener, including conflicts.
 
@@ -314,6 +318,8 @@ and remaining acceptance evidence.
 ## Manual Notes
 
 ## Changelog
+
+- 2026-11-30 19:00: Include opted-in embedded Teams in the pre-stop direct-egress forecast. (authoring-run/bd15177c-84ed-47bb-bed9-f3204bbecbdc - bd35defdb1)
 
 - 2026-11-23 14:36: Trace embedded wildcard policy compilation and the upstream address check. (authoring-run/01a2083c-f35b-7263-8be2-9428a9825a57 - 1701a86a6a)
 

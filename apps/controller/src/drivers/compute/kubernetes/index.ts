@@ -4697,7 +4697,9 @@ export class KubernetesComputeDriver implements ComputeDriver {
     const targets = new Map<string, { namespaceId: string; agentId: string }[]>();
     for (const { namespaceId, agentId, executionMode, values } of drafts) {
       if (
-        executionMode !== "dedicated" ||
+        (executionMode === "embedded" &&
+          (this.options.executionCluster !== undefined ||
+            this.options.runtime?.proxy?.experimentalEmbeddedChannels !== true)) ||
         !this.enabledChannels({
           configuration: values,
           harness: { mode: executionMode },
@@ -4717,6 +4719,8 @@ export class KubernetesComputeDriver implements ComputeDriver {
           undefined,
           this.options.executionCluster !== undefined,
         );
+        // All supported modes share the tenant namespace in a single cluster.
+        // Only a dedicated Gateway can be placed in a separate control cluster.
         gateway = this.gatewayNamespace({ namespaceId, harness: { mode: "dedicated" } }, name);
         const readiness = await this.gatewayNamespaceReadiness(gateway, namespaceId, external);
         if (readiness === "absent") {
