@@ -1,10 +1,12 @@
 import type { IAMPolicyOperations } from "./iam-policy-operations.ts";
 import {
+  type ComputeDriver,
   isSecretHarnessAuth,
   normalizeSecretBindings,
   type Configuration,
   type ConfigurationDriver,
   type ConfigurationValidationOptions,
+  type HarnessExecutionMode,
   type HarnessAuthBinding,
   type OpenClawConfigurationDocument,
   type ResourceRef,
@@ -101,6 +103,7 @@ interface ConfigurationOperationsDependencies {
     secretBindings: SecretBindings,
   ) => void;
   readonly ownedSecretDriver: SecretOperations["ownedSecretDriver"];
+  readonly ownedTokenServiceDriver: (instanceId: string) => unknown;
   readonly iamPolicy: Pick<IAMPolicyOperations, "bindCreator" | "lockNamespaceForPolicyDelete">;
   readonly nextIdentifier: (kind: "configuration") => string;
   readonly timestamp: () => string;
@@ -144,6 +147,31 @@ export function storedSecretBindings(input: unknown): SecretBindings {
   } catch {
     throw new ScopeViolationError(
       "Secret bindings require supported exact sources and non-reserved environment destinations.",
+    );
+  }
+}
+
+/** Evaluate the saved Configuration only when an embedded Agent requests a Source export. */
+export async function requireGatewaySourcePlacement(
+  bindings: SecretBindings | undefined,
+  executionMode: HarnessExecutionMode,
+  compute: ComputeDriver | undefined,
+  configuration: () =>
+    Readonly<OpenClawConfigurationDocument> | Promise<Readonly<OpenClawConfigurationDocument>>,
+): Promise<void> {
+  if (executionMode === "dedicated") {
+    return;
+  }
+  const sources = Object.entries(bindings ?? {}).filter(
+    ([, binding]) => binding.source.kind === "credential_source",
+  );
+  if (sources.length === 0) {
+    return;
+  }
+  const values = await configuration();
+  if (!sources.every(([name]) => compute?.allowsEmbeddedGatewaySource?.(values, name) === true)) {
+    throw new ResourceStateConflictError(
+      "Gateway Credential Source bindings require dedicated execution.",
     );
   }
 }
@@ -660,13 +688,37 @@ export function createConfigurationOperations(deps: ConfigurationOperationsDepen
     principalId: string,
     namespaceId: string,
     bindings: SecretBindings,
-  ): Promise<readonly Secret[]> {
+  ): Promise<{
+    readonly secrets: readonly Secret[];
+    readonly gatewayTokenServiceInstanceId?: string;
+  }> {
     const secrets = new Map<string, Secret>();
+    let gatewayTokenServiceInstanceId: string | undefined;
     for (const { source } of Object.values(bindings)) {
       if (source.namespaceId !== namespaceId) {
         throw new ScopeViolationError("Secret references cannot cross Namespaces.");
       }
       await authorize(principalId, "operate", source);
+      if (source.kind === "credential_source") {
+        const selected = await state.credentialSources.lockCredentialSource(namespaceId, source.id);
+        if (!selected) {
+          throw new ScopeViolationError(
+            "The Credential Source does not belong to the exact Namespace.",
+          );
+        }
+        if (
+          selected.ownerCapability !== "token_service" ||
+          selected.type !== "static" ||
+          selected.state !== "ready"
+        ) {
+          throw new ResourceStateConflictError(
+            "Gateway bindings require a ready static TokenService Credential Source.",
+          );
+        }
+        deps.ownedTokenServiceDriver(selected.tokenServiceInstanceId);
+        gatewayTokenServiceInstanceId = selected.tokenServiceInstanceId;
+        continue;
+      }
       const secret = await state.secrets.lockSecret(namespaceId, source.id);
       if (!secret) {
         throw new ScopeViolationError("The Secret does not belong to the exact Namespace.");
@@ -674,7 +726,10 @@ export function createConfigurationOperations(deps: ConfigurationOperationsDepen
       deps.ownedSecretDriver(secret.driverId, () => new SecretBindingDriverError());
       secrets.set(secret.id, secret);
     }
-    return Object.freeze([...secrets.values()]);
+    return Object.freeze({
+      secrets: Object.freeze([...secrets.values()]),
+      ...(gatewayTokenServiceInstanceId === undefined ? {} : { gatewayTokenServiceInstanceId }),
+    });
   }
 
   return {

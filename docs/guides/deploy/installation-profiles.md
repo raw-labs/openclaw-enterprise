@@ -18,11 +18,12 @@ PluginDriver. Operators select plugins manually or through the API. Embedded
 OpenClaw cannot enable external Slack channels; the Standard OpenClaw preset
 must leave channels disabled.
 
-Use `codex` for dedicated Codex Agents with the bundled Codex PluginDriver. Its
-stock hosted catalog needs a PAT supplied later through a same-Namespace Secret
-or the Console. Runtime authentication is selected per Agent; see
-[Harness authentication](../../reference/agents.md#harness-authentication).
-The renderer does not create credentials or verify catalog discovery.
+Use `codex` for dedicated Codex Agents with the bundled Codex PluginDriver.
+Hosted plugin discovery and runtime authentication accept a `codex_pat` token
+(a same-Namespace Secret or a PAT entered during Agent creation) or a Codex OAuth
+Source from ChatGPT sign-in. Sign-in requires a selected TokenService Driver
+that supports device authorization; the rendered profile selects only the Plugin
+Driver. Rendering supplies neither the credential nor a ready catalog.
 
 Both profiles enable:
 
@@ -73,9 +74,12 @@ Seeding both Presets does not change the profile's PluginDriver. An Agent
 created from the other profile's Preset still needs a compatible driver,
 runtime, harness mode, credentials, and channel support.
 
-To add custom Presets or disable bundled seeding, follow
-[Configure Preset seeding](custom-installation-profiles.md#configure-preset-seeding).
-Disabling seeding preserves saved copies.
+To seed additional Presets, add `"presets": { "files": ["/app/deploy/presets/swe-preset.json"] }`
+to the input JSON and rerender. This example adds **SWE Agent** alongside the
+standard Presets. Both controller processes must be able to read the files at
+startup; the renderer validates the list but does not read container files. See
+[Preset initialization](../../reference/presets.md#installation-defaults) for path
+resolution and startup validation.
 
 Set `presets.includeDefaults` to `false` (default `true`) to seed only the
 listed files; saved Presets remain. To keep **Start with default Preset**, name
@@ -165,8 +169,7 @@ ChatGPT Backend admin credential path:
     "managedServiceAccounts": {
       "workspaceId": "11111111-1111-4111-8111-111111111111",
       "adminSecretName": "occ-chatgpt-admin",
-      "adminSecretKey": "admin-key",
-      "providerCidr": "198.51.100.30/32"
+      "adminSecretKey": "admin-key"
     }
   }
 }
@@ -195,21 +198,11 @@ set `controlPlane.observabilityUrl`. The renderer writes it as
 [`observability.url`](../../reference/configuration.md#installation-startup-configuration)
 and rejects URLs the controller would reject at startup, including any `@` before the host and a tab, newline, or a backslash before the query.
 
-### Hosted discovery egress
+### Hosted discovery connectivity
 
-With hosted `codex-plugin`, omitted `codex.modelDiscoveryCidrs` resolves
-`auth.openai.com` and `chatgpt.com` from the renderer host into Helm
-`api.modelDiscoveryCidrs`. This grants only release API Pods TCP 443 to those
-IPv4 `/32` hosts.
-
-Only the `codex` family accepts `codex.modelDiscoveryCidrs`. Supplied lists skip
-DNS; `[]` requires external HTTPS policy for both hosts. An `openclaw` profile
-selecting hosted `codex-plugin` always requires DNS; it has no offline CIDR input.
-Curated discovery needs no DNS. DNS failure leaves both YAML files absent.
-
-Verify API Pod DNS/NAT destinations and **Load plugins** with an authorized PAT.
-Rerender and upgrade Helm after address changes; this initial snapshot does not
-refresh itself.
+The chart gives API and worker Pods unrestricted egress. Verify API Pod DNS and
+HTTPS connectivity to the hosted discovery service before using **Load plugins**.
+Rendering does not resolve provider addresses or create a provider allowlist.
 
 ### External sign-in and trusted proxies
 
@@ -249,8 +242,7 @@ short release names) and root CA (`occ-gateway-<hash>-root`) Secrets the chart
 generates, and, with `controlPlane.loggingCollector.enabled`, from
 `occ-otel-collector-config` and `occ-otel-collector-exporter`.
 
-`google` and `oidc` accept `secretName`, `clientIdKey`, `clientSecretKey` and
-`egressCidrs`. OIDC also accepts `tokenAuth`, `displayName` and `enrollment`.
+`google` and `oidc` accept `secretName`, `clientIdKey`, and `clientSecretKey`. OIDC also accepts `tokenAuth`, `displayName` and `enrollment`.
 `trustedProxy` accepts `clientAddressHeader`, required for the `generic` preset.
 Preflight refuses `x-occ-client-ip`, `cookie`, `forwarded`, `authorization`, `host`,
 `origin`, and `x-api-key`; use a header that carries plain client addresses, such as
@@ -302,9 +294,6 @@ node scripts/render-installation-profile.ts \
   --out-dir .build/profile-renders/codex
 ```
 
-For trusted PluginDriver overrides, follow
-[Customize installation profiles](custom-installation-profiles.md). Invalid profiles fail without fallback.
-
 On success, the output directory contains:
 
 - `values.yaml`: Helm values for `deploy/helm/openclaw-enterprise`, including
@@ -315,13 +304,13 @@ On success, the output directory contains:
 - `preflight.json`: rendered output paths, warnings, prerequisites, and next
   steps.
 
-Use a separate input and profile file. Symbolic or hard links to these outputs are also
+Use a separate input file. Symbolic or hard links to these outputs are also
 refused without changing existing files. An `input.json` can remain in the output directory.
 
 After these checks, the renderer clears the three outputs before reading input;
 other files stay. Invalid settings produce only `preflight.json` with `ok: false`
-and its path in `outputs`. Unreadable or malformed JSON, or an invalid selected
-profile, produces no report. Both failures exit nonzero and leave no YAML outputs.
+and its path in `outputs`. Unreadable or malformed JSON produces no report.
+Both failures exit nonzero and leave no YAML outputs.
 
 ## Use rendered files
 
@@ -385,9 +374,10 @@ the install as ready:
   actual Pod, Service and node ranges, including public node addresses. Rendering
   the fleet does not enable channel consumers. Slack Agents require dedicated
   Codex execution; customer upstream proxies are not supported.
-- For Codex hosted plugin discovery and runtime authentication, a
-  same-Namespace `codex_pat` token Secret or a PAT entered during Agent creation.
-  See [discovery egress](#hosted-discovery-egress).
+- For Codex hosted plugin discovery and runtime authentication, a same-Namespace
+  `codex_pat` token Secret, a PAT entered during Agent creation, or a Codex OAuth
+  Source created by successful ChatGPT sign-in. See
+  [hosted discovery connectivity](#hosted-discovery-connectivity).
 - For optional OCE-managed ChatGPT service-account runtime credentials, the
   admin Secret, workspace authority, and app connections described in
   [Configure the ChatGPT Backend](../integrations/chatgpt.md). Treat managed

@@ -62,7 +62,7 @@ No changes.
 
 ### IAM
 
-No changes. Existing grants on each same-Namespace Secret and the Agent apply.
+The caller and Agent need the existing same-Namespace Credential Source grants. TokenService retains custody and rechecks current authority at delivery.
 
 ### Database entities
 
@@ -71,8 +71,21 @@ No changes.
 ### Driver contracts
 
 Kubernetes Compute reads its trusted Installation configuration during admission
-and reconciliation. The existing Harness authentication hook suffices. The Channel Driver interface and Teams attachment host settings
-retain their current meanings.
+and reconciliation. Extend Compute with an optional admission check for each exported
+Gateway Source binding in embedded mode. Drivers without the check refuse embedded
+export. Kubernetes admits only the environment binding referenced by the enabled
+Teams app password, for a Teams-only Agent under the existing Installation opt-in
+with managed Envoy. Use the same decision during Agent admission, OAuth validation
+and worker delivery. Check the frozen revision, its Agent and Source authority
+again before staging or writing the workload.
+
+This narrowly extends the dedicated-only delivery boundary in the
+[Gateway startup credentials RFC](20261125-gateway-startup-credentials.md).
+The shared Gateway and Harness can read the selected static password. TokenService
+keeps its existing export, revocation and audit checks. Stage the password in the
+embedded workload namespace, scoped to its Agent and revision. Preserve ordinary
+Secret projection, staged-value reuse and cleanup after stop or replacement.
+Other Gateway Sources remain dedicated-only. Channel Driver behavior stays the same.
 
 ## Simplifications
 

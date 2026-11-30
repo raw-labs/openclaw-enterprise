@@ -21,7 +21,7 @@ Slack Socket Mode uses an outbound connection and does not enter this flow.
 - Deployment reconciliation: `apps/controller/src/drivers/compute/kubernetes/index.ts:reconcileGatewayRoute`.
 - Public request: POST `/namespaces/<namespace-id>/agents/<agent-id>/channels/msteams`.
 - Native handler: pinned OpenClaw `extensions/msteams/src/monitor.ts:monitorMSTeamsProvider`.
-- Prerequisites: A Dedicated Agent or an embedded Teams Agent in an opted-in Installation, admitted Secret bindings, managed channel egress,
+- Prerequisites: A Dedicated Agent or an embedded Teams Agent in an opted-in Installation, admitted Credential Source bindings, managed channel egress,
   separate channel hostname/listener, and an installed Microsoft bot app.
 
 ## Flow
@@ -54,8 +54,8 @@ graph TD
 
 ### 1. Admit runtime prerequisites and credentials
 
-`packages/occ/src/index.ts:prepareDeploymentChannels` checks the bound Secret
-and requests credential validation before queuing deployment.
+`packages/occ/src/index.ts:prepareDeploymentChannels` resolves the bound
+Credential Source and requests credential validation before queuing deployment.
 `apps/controller/src/drivers/channel/teams.ts:validateCredentials` requests a Bot
 Connector token through the managed OCC listener. OCC refuses rejected or
 unavailable credentials and leaves the serving revision in place. Draft saves
@@ -69,9 +69,14 @@ checks the callback listener and native Teams settings during admission and
 preparation. An omitted webhook path defaults to `/api/messages`. Custom paths,
 legacy webhook listeners and sovereign clouds fail admission before the worker
 can stop a predecessor. Draft saves may precede listener setup.
-`validateChannelSecretBindings` requires matching admitted bindings.
-`deployment` projects channel Secrets only into the Gateway and records whether
-that serving Deployment owns a Teams callback.
+`validateChannelSecretBindings` requires matching admitted Credential Source
+bindings. OCC asks the selected Compute Driver about each embedded Source
+binding. Kubernetes accepts the variable referenced by the Teams password when
+the Installation enables embedded Teams and managed egress. The worker rechecks
+the frozen bindings, Agent, Source and current authority before export.
+Kubernetes stages the password separately from ordinary Namespace Secret copies
+in the embedded workload namespace. Stop and retirement remove both revision
+Secrets. The serving Deployment records whether it owns a Teams callback.
 `configuration-rules.ts:requireChannelProxyEnvironment` refuses Agent-authored
 proxy environment overrides. After the worker verifies the revision's Envoy
 binding, `deployment` sets `HTTPS_PROXY` and, for Teams, `NODE_USE_ENV_PROXY=1`
@@ -80,8 +85,9 @@ on the Gateway, because the Teams SDK follows only Node's process-wide proxy.
 and peer status URLs. The selected embedded Gateway also bypasses the proxy for
 its authorized repository broker and uses it for public model and plugin HTTPS.
 `OPENCLAW_PROXY_ACTIVE=1` delegates guarded-fetch address selection to Envoy
-while native media and credential checks stay in place.
-Dedicated Agents can select an [upstream proxy](../reference/agents/network-proxy.md) to perform the final-address check.
+while native media and credential checks stay in place. When the Agent selects
+an [upstream proxy](../reference/agents/network-proxy.md), Envoy forwards the
+admitted CONNECT to it and the proxy performs the final-address check.
 
 ### 2. Reconcile the serving revision's callback
 
@@ -130,7 +136,7 @@ by the serving revision.
 - [Teams verification](../testing/teams.md) distinguishes native SDK rejection,
   console persistence, simulated UI evidence, and pending live-provider proof.
 - Check Gateway logs for native channel initialization and policy refusals.
-  Saved Secret bindings alone do not establish working Microsoft credentials.
+  Saved Credential Source bindings alone do not establish working Microsoft credentials.
 - For attachment failures, inspect native media/redirect admission and the
   proxy's exact destination policy separately. Do not log signed download URLs
   or bearer tokens.
@@ -139,7 +145,7 @@ by the serving revision.
 
 - [Teams setup](../guides/integrations/teams.md)
 - [Managed channel egress](../reference/drivers/kubernetes-compute/channel-egress.md)
-- [Secret configuration](../reference/configuration/secrets.md)
+- [Credential Sources](../reference/credential-sources.md)
 - [Agent channel directory](agent-channel-directory.md)
 
 ## Manual Notes

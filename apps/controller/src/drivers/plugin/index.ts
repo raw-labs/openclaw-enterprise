@@ -1,5 +1,4 @@
 import { describeManagedDeployment } from "./managed-deployment.ts";
-import { isCodexCatalogSource } from "./catalog-source.ts";
 import { requireManagedCredentialRuntime } from "./managed-runtime.ts";
 import { type ErrorDetail } from "@openclaw-enterprise/contracts";
 import {
@@ -13,6 +12,7 @@ import {
   managedInstalls,
   managedPluginCredentials,
   managedMcpCredentialBindings,
+  deployableManagedMcpToolNames,
 } from "./managed-catalog.ts";
 import { asRecord, deepFreeze, immutableCopy } from "@openclaw-enterprise/utils";
 import {
@@ -280,7 +280,7 @@ function validateCodexConfiguration(configuration: unknown): {
     }
   }
   const catalogSource = value.catalogSource === undefined ? "hosted" : value.catalogSource;
-  if (!isCodexCatalogSource(catalogSource)) {
+  if (catalogSource !== "hosted" && catalogSource !== "openai-curated") {
     throw new PluginValidationError("catalogSource must be hosted or openai-curated.");
   }
   if (
@@ -491,7 +491,10 @@ export class OCCPluginDriver extends BundledPluginDriverBase implements PluginDr
     return { plugins: this.catalog(plugins), nextCursor: null };
   }
 
-  async getCatalogPlugin(input: { readonly pluginId: string }): Promise<PluginCatalogEntry> {
+  async getCatalogPlugin(input: {
+    readonly pluginId: string;
+    readonly discoveredMcpToolNames?: readonly string[];
+  }): Promise<PluginCatalogEntry> {
     const pkg = managedInstalls.find(({ id }) => id === input.pluginId);
     if (!pkg) {
       // An unknown ID is the caller's error (finding 2790); name the versioned package ID
@@ -504,6 +507,20 @@ export class OCCPluginDriver extends BundledPluginDriverBase implements PluginDr
         versioned.length === 1 ? versioned[0]!.id : undefined,
       );
     }
+    if (input.discoveredMcpToolNames !== undefined) {
+      if (pkg.kind !== "mcp") {
+        throw new ConfigurationHarnessError(
+          "Only a managed MCP Plugin can describe discovered tools.",
+        );
+      }
+      const names = deployableManagedMcpToolNames(pkg, input.discoveredMcpToolNames);
+      return this.catalog([
+        {
+          ...pkg.entry,
+          tools: [...names].map((name) => ({ id: name, name, ownerId: pkg.id })),
+        },
+      ])[0]!;
+    }
     return this.catalog([pkg.entry])[0]!;
   }
 
@@ -514,6 +531,7 @@ export class OCCPluginDriver extends BundledPluginDriverBase implements PluginDr
     credentialRuntime?: {
       readonly sandbox: string | undefined;
       readonly gateway: string | undefined;
+      readonly stagedPluginIds?: ReadonlySet<string>;
     },
   ): void {
     const { managed, native } = splitOpenClawSelections(selections);
@@ -532,11 +550,7 @@ export class OCCPluginDriver extends BundledPluginDriverBase implements PluginDr
         throw new ConfigurationHarnessError(`${entry.name} requires Kubernetes Compute.`);
       }
     }
-    requireManagedCredentialRuntime(
-      selections,
-      credentialRuntime?.sandbox,
-      credentialRuntime?.gateway,
-    );
+    requireManagedCredentialRuntime(selections, credentialRuntime?.stagedPluginIds);
   }
 
   validateAgentConfiguration(

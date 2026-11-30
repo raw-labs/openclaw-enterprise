@@ -8,7 +8,6 @@ import { proxyAddressForbidden } from "../apps/controller/src/drivers/compute/ku
 import { normalizeAgentNetworkProxy } from "../packages/contracts/src/agent-network-proxy.ts";
 import { oidcEnrollmentPolicy } from "../apps/controller/src/auth/oidc-enrollment.ts";
 import { createHash } from "node:crypto";
-import dns from "node:dns/promises";
 import { statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -19,7 +18,6 @@ import {
   isKubernetesNamespaceName,
   isKubernetesResourceName,
 } from "../apps/controller/src/drivers/compute/kubernetes/resource-name.ts";
-import { isCodexCatalogSource } from "../apps/controller/src/drivers/plugin/catalog-source.ts";
 import { modelEgressWarning } from "../apps/controller/src/drivers/compute/kubernetes/model-egress.ts";
 
 import {
@@ -40,7 +38,6 @@ interface SignInValues {
   clientIdKey?: string;
   clientSecretKey?: string;
   allowedDomains?: unknown[];
-  egressCidrs?: unknown[];
   issuer?: string;
   authorizationUrl?: string;
   tokenUrl?: string;
@@ -77,13 +74,11 @@ interface RepositoryValues {
   tlsSecretName?: string;
   publicCaSecretName?: string;
   serviceName?: string | undefined;
-  upstreamCidrs?: unknown[];
 }
 interface ChatGptValues {
   enabled: boolean;
   secretName: string;
   key: string;
-  providerCidr: string;
 }
 interface SecretValues {
   bootstrap: { adminEmail: string; credentials: { secretName: string } };
@@ -116,7 +111,6 @@ interface ProfileValues extends SecretValues {
   database: { cidrs: unknown[]; caSecretName?: string; caKey?: string; caMountPath?: string };
   api: {
     clients: { namespace: string; podLabels: InputRecord }[];
-    modelDiscoveryCidrs: unknown[];
     trustedProxy?: { preset: string; cidrs: unknown[]; clientAddressHeader?: string };
   };
   cluster: { cidrs: unknown[] };
@@ -209,7 +203,6 @@ interface StringRule {
 }
 interface RenderArguments {
   profile?: string;
-  profileFile?: string;
   input?: string;
   outDir?: string;
 }
@@ -295,7 +288,7 @@ function fail(message: string): never {
 
 function usage() {
   return `Usage: node scripts/render-installation-profile.ts --profile openclaw|codex \\
-  --input <site-inputs.json> --out-dir <rendered-directory> [--profile-file <profile.json>]
+  --input <site-inputs.json> --out-dir <rendered-directory>
 
 The renderer writes values.yaml, installation.yaml, and preflight.json. Missing
 or invalid required inputs write preflight.json and exit nonzero.
@@ -315,8 +308,6 @@ function parseArgs(argv: string[]): RenderArguments {
     };
     if (arg === "--profile") {
       parsed.profile = next();
-    } else if (arg === "--profile-file") {
-      parsed.profileFile = next();
     } else if (arg === "--input") {
       parsed.input = next();
     } else if (arg === "--out-dir") {
@@ -356,64 +347,22 @@ async function readJson(path: string, label: string): Promise<unknown> {
   }
 }
 
-async function readProfile(name: string, profileFile?: string): Promise<Profile> {
-  const diagnostics: Errors = { errors: [] };
+async function readProfile(name: string): Promise<Profile> {
+  const diagnostics = { errors: [] };
   const profile = record(
-    await readJson(
-      profileFile === undefined ? resolve(profilesDir, `${name}.json`) : resolve(profileFile),
-      `profile ${name}`,
-    ),
+    await readJson(resolve(profilesDir, `${name}.json`), `profile ${name}`),
     `profile ${name}`,
     diagnostics,
   );
-  if (profile.name !== name) {
-    fail(`profile ${name} must declare matching name.`);
-  }
-  closed(
-    profile,
-    `profile ${name}`,
-    ["name", "description", "recommendedPreset", "agentHarness", "pluginSelection", "installation"],
-    diagnostics,
-  );
-  for (const key of ["description", "recommendedPreset", "agentHarness", "pluginSelection"]) {
-    asString(profile, [`profile ${name}`, key], diagnostics);
-  }
-  const installation = record(profile.installation, "profile.installation", diagnostics);
-  closed(installation, "profile.installation", ["drivers"], diagnostics);
-  const drivers = record(installation.drivers, "profile.installation.drivers", diagnostics);
-  closed(drivers, "profile.installation.drivers", ["plugin"], diagnostics);
   if (diagnostics.errors.length > 0) {
     fail(diagnostics.errors.join("\n"));
   }
-  if (!Array.isArray(drivers.plugin) || drivers.plugin.length === 0) {
-    fail("profile.installation.drivers.plugin must be a nonempty array.");
+  if (profile.name !== name) {
+    fail(`profile ${name} must declare matching name.`);
   }
-  for (const [index, selected] of drivers.plugin.entries()) {
-    const path = `profile.installation.drivers.plugin[${index}]`;
-    const plugin = record(selected, path, diagnostics);
-    closed(plugin, path, ["id", "configuration"], diagnostics);
-    if (plugin.id !== "occ-plugin" && plugin.id !== "codex-plugin") {
-      diagnostics.errors.push(`${path}.id must select occ-plugin or codex-plugin.`);
-    }
-    if (plugin.configuration === undefined) {
-      plugin.configuration = {};
-    } else {
-      record(plugin.configuration, `${path}.configuration`, diagnostics);
-    }
-    if (diagnostics.errors.length > 0) {
-      fail(diagnostics.errors.join("\n"));
-    }
-    const configuration = record(plugin.configuration, `${path}.configuration`, diagnostics);
-    if (
-      plugin.id === "codex-plugin" &&
-      !isCodexCatalogSource(
-        configuration.catalogSource === undefined ? "hosted" : configuration.catalogSource,
-      )
-    ) {
-      fail(`${path}.configuration.catalogSource must be hosted or openai-curated.`);
-    }
+  if (profile.name === "default") {
+    fail("default is not an installation profile.");
   }
-
   return profile as Profile;
 }
 
@@ -1151,13 +1100,7 @@ function signInProvider(source: InputRecord, name: string, diagnostics: Errors) 
       nonempty: false,
     });
   }
-  if (source.egressCidrs !== undefined) {
-    rendered.egressCidrs = stringArray(source, [...path, "egressCidrs"], diagnostics, {
-      validate: isIpv4Cidr,
-      description: "an IPv4 CIDR with a prefix from 1 through 32",
-      nonempty: false,
-    });
-  }
+
   return rendered;
 }
 
@@ -1453,14 +1396,14 @@ function buildInput(rawInput: unknown, diagnostics: Errors) {
     [
       "managedEgress",
       "excludedCidrs",
-      "experimentalEmbeddedChannels",
-      "embeddedHttpsHosts",
       "upstreamProxies",
       "proxyTrust",
+      "experimentalEmbeddedChannels",
+      "embeddedHttpsHosts",
     ],
     diagnostics,
   );
-  closed(codex, "codex", ["managedServiceAccounts", "modelDiscoveryCidrs"], diagnostics);
+  closed(codex, "codex", ["managedServiceAccounts"], diagnostics);
   closed(
     repository,
     "repository",
@@ -1476,7 +1419,6 @@ function buildInput(rawInput: unknown, diagnostics: Errors) {
       "tlsSecretName",
       "publicCaSecretName",
       "serviceName",
-      "upstreamCidrs",
     ],
     diagnostics,
   );
@@ -1503,7 +1445,7 @@ function buildInput(rawInput: unknown, diagnostics: Errors) {
   closed(
     google,
     "controlPlane.google",
-    ["secretName", "clientIdKey", "clientSecretKey", "allowedDomains", "egressCidrs"],
+    ["secretName", "clientIdKey", "clientSecretKey", "allowedDomains"],
     diagnostics,
   );
   const oidc = section(controlPlane, "oidc", diagnostics, false);
@@ -1521,7 +1463,6 @@ function buildInput(rawInput: unknown, diagnostics: Errors) {
       "clientSecretKey",
       "tokenAuth",
       "displayName",
-      "egressCidrs",
     ],
     diagnostics,
   );
@@ -1536,7 +1477,7 @@ function buildInput(rawInput: unknown, diagnostics: Errors) {
   closed(
     managedServiceAccounts,
     "codex.managedServiceAccounts",
-    ["workspaceId", "adminSecretName", "adminSecretKey", "providerCidr", "credentialTtlSeconds"],
+    ["workspaceId", "adminSecretName", "adminSecretKey", "credentialTtlSeconds"],
     diagnostics,
   );
 
@@ -1843,36 +1784,6 @@ function buildRendered(
     diagnostics,
     true,
   );
-  const experimentalEmbeddedChannels = asBoolean(
-    channels,
-    ["channels", "experimentalEmbeddedChannels"],
-    diagnostics,
-  );
-  const embeddedHttpsHosts =
-    channels.embeddedHttpsHosts === undefined
-      ? undefined
-      : (stringArray(channels, ["channels", "embeddedHttpsHosts"], diagnostics, {
-          nonempty: false,
-          validate: isEmbeddedHttpsHost,
-          description: "a lowercase DNS hostname, *.domain pattern or *",
-        }) as string[]);
-  if (
-    embeddedHttpsHosts &&
-    (embeddedHttpsHosts.length > 16 ||
-      new Set(embeddedHttpsHosts).size !== embeddedHttpsHosts.length)
-  ) {
-    diagnostics.errors.push(
-      "channels.embeddedHttpsHosts accepts up to sixteen distinct hostnames.",
-    );
-  }
-  if (!managedEgressEnabled && (experimentalEmbeddedChannels || embeddedHttpsHosts !== undefined)) {
-    diagnostics.errors.push("Embedded channel settings require channels.managedEgress.");
-  }
-  if (experimentalEmbeddedChannels) {
-    diagnostics.warnings.push(
-      "Embedded Teams shares each enabled Agent's model and channel credentials with its plugins and tools.",
-    );
-  }
   const exclusions = managedEgressEnabled
     ? (stringArray(channels, ["channels", "excludedCidrs"], diagnostics, {
         validate: isCidr,
@@ -1943,6 +1854,36 @@ function buildRendered(
   ) {
     diagnostics.errors.push(
       "Channel proxy inputs require managed egress and at least one upstream endpoint.",
+    );
+  }
+  const experimentalEmbeddedChannels = asBoolean(
+    channels,
+    ["channels", "experimentalEmbeddedChannels"],
+    diagnostics,
+  );
+  const embeddedHttpsHosts =
+    channels.embeddedHttpsHosts === undefined
+      ? undefined
+      : (stringArray(channels, ["channels", "embeddedHttpsHosts"], diagnostics, {
+          nonempty: false,
+          validate: isEmbeddedHttpsHost,
+          description: "a lowercase DNS hostname, *.domain pattern or *",
+        }) as string[]);
+  if (
+    embeddedHttpsHosts &&
+    (embeddedHttpsHosts.length > 16 ||
+      new Set(embeddedHttpsHosts).size !== embeddedHttpsHosts.length)
+  ) {
+    diagnostics.errors.push(
+      "channels.embeddedHttpsHosts accepts up to sixteen distinct hostnames.",
+    );
+  }
+  if (!managedEgressEnabled && (experimentalEmbeddedChannels || embeddedHttpsHosts !== undefined)) {
+    diagnostics.errors.push("Embedded channel settings require channels.managedEgress.");
+  }
+  if (experimentalEmbeddedChannels) {
+    diagnostics.warnings.push(
+      "Embedded Teams shares each enabled Agent's model and channel credentials with its plugins and tools.",
     );
   }
   const channelEgress: ChannelEgressOptions | undefined = managedEgressEnabled
@@ -2110,14 +2051,6 @@ function buildRendered(
     },
     api: {
       clients: clientSelectors(controlPlane, diagnostics),
-      modelDiscoveryCidrs:
-        profile.name === "codex" && codex.modelDiscoveryCidrs !== undefined
-          ? stringArray(codex, ["codex", "modelDiscoveryCidrs"], diagnostics, {
-              validate: (value) => isIpv4Cidr(value, 32),
-              description: "an IPv4 /32 CIDR",
-              nonempty: false,
-            })
-          : [],
       ...(controlPlane.trustedProxy === undefined
         ? {}
         : { trustedProxy: renderTrustedProxy(trustedProxy, diagnostics) }),
@@ -2377,12 +2310,6 @@ function buildRendered(
               diagnostics,
               secretKeyRule,
             ) ?? "admin-key",
-          providerCidr: asString(
-            managedServiceAccounts,
-            ["codex", "managedServiceAccounts", "providerCidr"],
-            diagnostics,
-            { validate: (value) => isIpv4Cidr(value, 32), description: "an IPv4 /32 CIDR" },
-          ),
         },
       };
       installation.backend.push({
@@ -2480,10 +2407,6 @@ function buildRendered(
         validate: (value) => value.length <= 63 && dns1035Label.test(value),
         description: "a Kubernetes Service DNS-1035 label of at most 63 characters",
       }),
-      upstreamCidrs: stringArray(repository, ["repository", "upstreamCidrs"], diagnostics, {
-        validate: isIpv4Cidr,
-        description: "an IPv4 CIDR",
-      }),
     } satisfies RepositoryValues;
     values.repositoryCredentials = credentials;
     installation.backend.push(preparedRepositoryBackend({ backendId: credentials.backendId }));
@@ -2561,23 +2484,16 @@ function buildRendered(
       );
     }
   }
-  if (
-    profile.installation.drivers.plugin.some(
-      (entry) =>
-        entry.id === "codex-plugin" &&
-        (entry.configuration?.catalogSource ?? "hosted") === "hosted",
-    )
-  ) {
-    diagnostics.prerequisites.push(
-      "Hosted plugin discovery requires a PAT supplied later through a Namespace Secret or the Console; the renderer does not create or verify that credential.",
-    );
-  }
   if (profile.name === "codex") {
     diagnostics.prerequisites.push(
       "Configured Codex seccomp profile installed and verified on every node selected by runtime.nodeSelector.",
-      "Codex runtime credentials configured per Agent; the renderer does not create or verify model credentials.",
+      "Hosted discovery and codex_pat runtime tokens stored later as Namespace Secrets or entered in the Console; the renderer does not create or verify those credentials.",
     );
-    if (Object.keys(managedServiceAccounts).length > 0) {
+    if (Object.keys(managedServiceAccounts).length === 0) {
+      diagnostics.warnings.push(
+        "Managed ChatGPT service-account issuance is not configured; Codex Agents must use an existing codex_pat token until backend provisioning is supplied and verified.",
+      );
+    } else {
       diagnostics.prerequisites.push(
         "ChatGPT service-account app connections configured outside OCE before Agents select a managed ServiceAccount as their codex_pat source.",
       );
@@ -2636,56 +2552,6 @@ function buildRendered(
   };
 }
 
-async function resolveHostedDiscoveryCidrs(
-  profile: Profile,
-  parsed: ReturnType<typeof buildInput>,
-  values: ReturnType<typeof buildRendered>["values"],
-  diagnostics: Diagnostics,
-) {
-  const hostedDiscovery = profile.installation.drivers.plugin.some(
-    (entry) =>
-      entry.id === "codex-plugin" && (entry.configuration?.catalogSource ?? "hosted") === "hosted",
-  );
-  if (!hostedDiscovery) {
-    return;
-  }
-  const hosts = ["auth.openai.com", "chatgpt.com"];
-  diagnostics.prerequisites.push(
-    "Verify API Pods can reach auth.openai.com and chatgpt.com on HTTPS using their actual DNS and translated destinations before testing hosted discovery in the Console.",
-  );
-  if (parsed.codex.modelDiscoveryCidrs !== undefined) {
-    if (values.api.modelDiscoveryCidrs.length === 0) {
-      diagnostics.warnings.push(
-        "codex.modelDiscoveryCidrs is explicitly empty: supply external API HTTPS policy for auth.openai.com and chatgpt.com; Helm grants no discovery egress.",
-      );
-    }
-    return;
-  }
-  // Independent resolvers ignore process-level DNS settings unless copied. Keep
-  // those settings while bounding queries; explicit operator CIDRs stay offline.
-  const resolver = new dns.Resolver({ timeout: 1500, tries: 1 });
-  resolver.setServers(dns.getServers());
-  const answers = await Promise.allSettled(hosts.map((host) => resolver.resolve4(host)));
-  const addresses: string[] = [];
-  answers.forEach((answer, index) => {
-    if (answer.status === "rejected") {
-      diagnostics.errors.push(
-        `Hosted Codex discovery could not resolve IPv4 addresses for ${hosts[index]}. Rerender with DNS access or supply codex.modelDiscoveryCidrs with reviewed IPv4 /32 destinations.`,
-      );
-    } else {
-      addresses.push(...answer.value);
-    }
-  });
-  if (diagnostics.errors.length === 0) {
-    values.api.modelDiscoveryCidrs = [...new Set(addresses)]
-      .sort()
-      .map((address) => `${address}/32`);
-    diagnostics.warnings.push(
-      "Hosted discovery egress is a DNS snapshot from the renderer host. Verify it matches API Pod destinations, and rerender then upgrade Helm when addresses change.",
-    );
-  }
-}
-
 async function writePreflight(
   outDir: string,
   profile: string,
@@ -2737,28 +2603,20 @@ export async function renderInstallationProfile(args: RenderArguments) {
     preflight: resolve(outDir, "preflight.json"),
   };
   // Check file identity before cleanup, including symlink and case-insensitive aliases.
-  if (
-    [args.input, args.profileFile]
-      .filter((path): path is string => path !== undefined)
-      .some((input) => Object.values(output).some((path) => sameProfileFile(resolve(input), path)))
-  ) {
+  if (Object.values(output).some((path) => sameProfileFile(resolve(args.input!), path))) {
     fail(
-      "--input must not name a generated output file; --profile-file must not name one either; choose another input name or output directory.",
+      "--input must not name a generated output file; choose another input name or output directory.",
     );
   }
   // A failed rerender must not expose artifacts or a success report from a prior run.
   await Promise.all(Object.values(output).map((path) => rm(path, { force: true })));
   const diagnostics: Diagnostics = { errors: [], warnings: [], prerequisites: [], nextSteps: [] };
   const [profile, rawInput] = await Promise.all([
-    readProfile(args.profile!, args.profileFile),
+    readProfile(args.profile!),
     readJson(resolve(args.input), "input"),
   ]);
   const parsed = buildInput(rawInput, diagnostics);
   const { values, installation } = buildRendered(profile, parsed, diagnostics);
-
-  if (diagnostics.errors.length === 0) {
-    await resolveHostedDiscoveryCidrs(profile, parsed, values, diagnostics);
-  }
 
   if (diagnostics.errors.length === 0) {
     const installationYaml = renderYaml(installation);

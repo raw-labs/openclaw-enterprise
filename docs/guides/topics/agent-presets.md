@@ -61,9 +61,8 @@ Fill the Preset variables with:
 - A unique Agent name and the current Namespace ID.
 - A model supported by your installed Codex runtime and model credential,
   without a provider prefix; the template adds `codex/`.
-- Existing Secret IDs for the model API key, Slack app token, and Slack bot
-  token. All three Secrets must belong to that Namespace. Enter their IDs,
-  never credential values.
+- The model API-key Secret ID and ready static Credential Source IDs for the
+  Slack app and bot tokens, all in that Namespace. Enter IDs, never credential values.
 - The owner's Slack user ID, a channel ID where the bot is already invited,
   and an IANA timezone. The timezone defaults to `UTC`.
 
@@ -104,8 +103,7 @@ selected runtime before relying on it.
    explains the required access instead of opening the form.
 2. Choose your Preset in **Preset template**, fill its variables,
    and select **Use Preset**. The chooser closes and the Agent form opens with
-   the rendered copy. **Start with default Preset** chooses the
-   [readable default](../../reference/presets.md#plain-console-default) for you.
+   the rendered copy. To load the installed `default-codex` copy, select **Start with default Preset**.
    To create an Agent without a saved setup, select **Start without Preset** instead.
 3. Review the model, execution mode, native Configuration JSON, authentication,
    plugin selections, and workspace files under Advanced settings. Configure Slack

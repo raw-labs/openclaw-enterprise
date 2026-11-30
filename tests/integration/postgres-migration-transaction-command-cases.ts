@@ -18,9 +18,12 @@ export type MigrationCommandResult =
       ok: false;
       code:
         | "MIGRATION_HISTORY_PENDING"
+        | "MIGRATION_DEVICE_LOGIN_PENDING"
+        | "MIGRATION_OAUTH_CONNECTIONS_PENDING"
         | "MIGRATION_HISTORY_UNSUPPORTED"
         | "MIGRATION_HISTORY_NOT_EMPTY"
         | "MIGRATION_REGISTRATION_PENDING"
+        | "MIGRATION_OAUTH_CLIENT_CLEANUP_REQUIRED"
         | "MIGRATION_FAILED";
     };
 
@@ -87,7 +90,7 @@ export function registerPostgresMigrationTransactionCommandCases({
     requiresHistoryPostgres,
     async (context) => {
       const db = await historyDatabase(context, await migrationHistoryFixture(), "separate", {
-        prefix: 77,
+        prefix: 73,
       });
       const verify = () => runHistoryCommand(db, "production", "--require-current");
       const predecessor = await historySnapshot(db);
@@ -112,7 +115,7 @@ export function registerPostgresMigrationTransactionCommandCases({
     requiresHistoryPostgres,
     async (context) => {
       const db = await historyDatabase(context, await migrationHistoryFixture(), "completed", {
-        prefix: 77,
+        prefix: 73,
       });
       // Observe attempted DDL, including CREATE IF NOT EXISTS on existing objects.
       // These database-local objects are outside the canonical application catalogs.
@@ -263,11 +266,11 @@ export function registerPostgresMigrationTransactionCommandCases({
       context,
       fixture,
       `cancel_${lock}`,
-      ddl ? { prefix: 93 } : undefined,
+      ddl ? { prefix: 88 } : undefined,
     );
     const before = ddl ? await historySnapshot(db) : undefined;
     if (ddl) {
-      // Migration 0094 must wait to alter this table after starting its transaction.
+      // Migration 0089 must wait to alter this table after starting its transaction.
       await db.app.query("BEGIN READ ONLY");
       await db.app.query("SELECT 1 FROM occ.connection_templates LIMIT 1");
     } else {

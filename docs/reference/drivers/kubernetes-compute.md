@@ -14,7 +14,7 @@ kind: reference/driver/impl
 
 ## Overview
 
-See the [ComputeDriver contract](compute.md).
+This implementation follows the [ComputeDriver contract](compute.md).
 
 Kubernetes Compute provisions or adopts one namespace per tenant and creates each
 Agent’s gateway. Dedicated Gateways and Harnesses use separate Pods, identities
@@ -90,9 +90,9 @@ the worker stops predecessors before starting the new Harness. This permits RWO
 workspace storage with deployment downtime; restore previous
 configuration through a new version instead of restarting its old snapshot.
 
-Channels use dedicated execution by default. Enable the
-[embedded Teams trial](kubernetes-compute/channel-egress.md#embedded-teams-evaluation). Teams requires
-`gatewayRouting.channels.hostname` and the operator's **channels** listener
+Channels require dedicated execution unless the Installation enables
+[embedded Teams](kubernetes-compute/channel-egress.md#embedded-teams-evaluation). Teams requires
+`gatewayRouting.channels.hostname` and the **channels** listener
 ([setup](../../guides/integrations/teams.md)). Unsupported Harness/mode combinations
 fail deployment. Embedded OpenClaw cannot use OpenShell.
 

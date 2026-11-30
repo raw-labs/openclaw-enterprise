@@ -8,14 +8,23 @@ last_verified: "2026-11-04"
 
 ## Overview
 
-Use disposable PostgreSQL databases. Migrate as the migrator and test as the
-less-privileged application role. Missing URLs skip tests. Check results.
+Run database tests against disposable PostgreSQL databases. Use the migrator
+role for migrations and the less-privileged application role for tests. Missing
+URLs skip cases, so check the test results for skips.
 
 <a id="revision-worker-tests" class="anchor-alias"></a>
 
 ## Version-worker tests
 
-Each run uses its own state file and disposable PostgreSQL server with `fsync`, `synchronous_commit` and `full_page_writes` disabled. Preparation stages container-readable public bootstrap SQL. Cleanup removes confirmed resources and reports unexpected files. If creation was uncertain, cleanup preserves the contents and state. Check ownership before removing anything manually.
+The application lane prepares isolated databases and removes its resources on
+exit. Its PostgreSQL server is disposable, so preparation turns off `fsync`,
+`synchronous_commit` and `full_page_writes` there; keep no data in it. Each run
+needs its own state file. Preparation stages a container-readable copy of the public
+bootstrap SQL, so restrictive checkout permissions do not need changing. Cleanup
+removes this copy with the disposable server; unexpected files in its directory
+are preserved and reported as a cleanup failure. If directory or SQL creation was
+not durably confirmed, cleanup preserves any unconfirmed contents and state.
+Inspect their ownership before manual removal; a competing process may own the directory.
 
 Install dependencies in the same checkout and with the same pnpm settings used
 to run preparation. This includes the `CI` environment setting. Before creating
@@ -122,10 +131,9 @@ host and start with a fresh run directory.
 
 ## Other PostgreSQL suites
 
-Run `pnpm db:up` from one checkout and reuse its PostgreSQL service on port 55432
-for standalone tests. Run the Compose setup commands from that checkout and
-create fresh disposable databases on the shared development server. Use the
-isolated workflow above for version-worker tests and full CI lanes.
+Run `pnpm db:up` and the Compose setup commands from one checkout. Use its service
+on port 55432 to create fresh disposable databases for standalone tests.
+Version-worker tests and full CI lanes require [isolated preparation](#version-worker-tests).
 
 The bootstrap test creates an Installation. Give it a fresh migrated database
 with no Installation. The [Kubernetes HTTP fixture](kubernetes.md#kubernetes-http-fixture)
@@ -162,11 +170,15 @@ live gateway. Four optional Configuration cases also require
 Broad `pnpm test`, `pnpm test:integration`, and `pnpm test:postgres` include
 version-worker tests and therefore require prepared ownership.
 
-## Preset preservation across controller upgrades
+The standalone platform-state command skips the guarded receipt case. Use
+[prepared ownership](ci/run-lanes.md#run-a-complete-local-attempt):
 
-Run `node --test tests/integration/postgres-preset-upgrade.test.ts` against a disposable migrated `OCC_TEST_DATABASE_URL`. The test checks saved Presets and Configuration through authenticated controller restarts with seeding enabled and disabled.
-
-For a cross-revision upgrade, set `OCC_TEST_PRESET_BEFORE_ROOT` to the prepared prior checkout and `OCC_TEST_PRESET_MIGRATION_DATABASE_URL` to the separate migrator URL for its database. The default CI case uses the current controller throughout.
+```sh
+corepack pnpm exec node scripts/ci/run-tests.ts run postgres-platform --lifecycle complete \
+  --attempt "$HOME/oce-postgres-guarded-attempt-1" \
+  --file tests/integration/postgres-platform-state.test.ts \
+  --test-name 'PostgreSQL guarded first deployment persists one private receipt and one reconcile work'
+```
 
 ## OIDC human sign-in
 

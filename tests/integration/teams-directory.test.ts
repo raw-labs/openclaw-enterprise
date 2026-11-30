@@ -1,17 +1,66 @@
 import assert from "node:assert/strict";
-import test from "node:test";
 import { randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { ChannelDirectoryLookupResponse } from "../../packages/contracts/src/api/resources.ts";
 import { createChannelProviders } from "../../apps/controller/src/drivers/channel/index.ts";
+import { OCCTokenServiceDriver } from "../../apps/controller/src/drivers/token-service/occ.ts";
+import type { PlatformStateStore } from "../../packages/occ/src/index.ts";
 import { createConsoleAppFixture } from "../helpers/console-app.mjs";
+import { installDeviceTokenService } from "../helpers/device-token-service.ts";
+import { createTestSecretDriver } from "../helpers/secret-driver.ts";
 import {
   teamsDirectoryProvider,
   teamsDirectoryContext,
   teamsNativeId,
   teamsMemberId,
 } from "../helpers/teams-directory.ts";
+
+// The Console's API with OCC TokenService, which keeps channel credentials as Credential
+// Sources, and the Teams Driver pointed at the local Microsoft protocol fixture.
+async function teamsFixture(
+  t: TestContext,
+  provider: Awaited<ReturnType<typeof teamsDirectoryProvider>>,
+  embeddedTeams = false,
+) {
+  const secretDriver = createTestSecretDriver({ id: `teams-source-${randomUUID()}` });
+  let state: PlatformStateStore | undefined;
+  const fixture = await createConsoleAppFixture(t, {
+    channelDrivers: createChannelProviders(undefined, { teamsRequest: provider.request }),
+    secretDriver,
+    ...(embeddedTeams
+      ? {
+          computeImplementation: "kubernetes-local",
+          channelRuntime: true,
+          experimentalEmbeddedChannels: true,
+        }
+      : {}),
+    // The fixture's Compute stands in for Kubernetes Gateway delivery of Source values.
+    gatewayStartupSourceDelivery: (compute: { id: string }, owner: unknown) =>
+      compute.id === "console-compute" && owner instanceof OCCTokenServiceDriver,
+    wrapState(current: PlatformStateStore) {
+      state = current;
+      return current;
+    },
+  });
+  await fixture.bootstrap();
+  assert.ok(state);
+  await installDeviceTokenService(fixture.controller, state, secretDriver);
+  const createSource = async (namespaceId: string, name: string, secret: string) => {
+    const response = await fixture.request(
+      "POST",
+      `/namespaces/${namespaceId}/credential-sources`,
+      { body: { name, type: "static", secret } },
+    );
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    return response.data as {
+      id: string;
+      ref: { kind: "credential_source"; namespaceId: string; id: string };
+    };
+  };
+  return { fixture, createSource };
+}
 
 test("Teams rejects an invalid bot password before the Agent deploys", async (t) => {
   const provider = await teamsDirectoryProvider(t);
@@ -20,16 +69,9 @@ test("Teams rejects an invalid bot password before the Agent deploys", async (t)
     status: 401,
     body: { error: "invalid_client", error_description: "private Microsoft diagnostic" },
   });
-  const fixture = await createConsoleAppFixture(t, {
-    channelDrivers: createChannelProviders(undefined, { teamsRequest: provider.request }),
-  });
-  await fixture.bootstrap();
+  const { fixture, createSource } = await teamsFixture(t, provider);
   const namespace = await fixture.createNamespace("Teams deployment", { ready: true });
-  const password = await fixture.createSecret(
-    namespace.id,
-    "Teams bot password",
-    "bad-test-password",
-  );
+  const password = await createSource(namespace.id, "Teams bot password", "bad-test-password");
   const agent = await fixture.createAgent(
     namespace.id,
     "Teams credential check",
@@ -61,16 +103,40 @@ test("Teams rejects an invalid bot password before the Agent deploys", async (t)
   assert.equal(form.get("scope"), "https://api.botframework.com/.default");
   assert.equal(form.get("client_secret"), "bad-test-password");
   assert.equal((await fixture.request("GET", `${path}/revisions`)).body.data.length, 0);
+
+  // Channel credentials come only from Credential Sources: a Namespace Secret binding is
+  // refused at deploy before its value reaches Microsoft.
+  const legacy = await fixture.createSecret(namespace.id, "Legacy password", "legacy-password");
+  const legacyAgent = await fixture.createAgent(
+    namespace.id,
+    "Teams Secret binding",
+    {
+      channels: {
+        msteams: {
+          enabled: true,
+          appId: teamsDirectoryContext.appId,
+          tenantId: teamsDirectoryContext.tenantId,
+          appPassword: { source: "env", provider: "default", id: "MSTEAMS_APP_PASSWORD" },
+        },
+      },
+    },
+    {
+      executionMode: "dedicated",
+      secretBindings: { MSTEAMS_APP_PASSWORD: { source: legacy.ref, delivery: { type: "env" } } },
+    },
+  );
+  const legacyDeploy = await fixture.request(
+    "POST",
+    `/namespaces/${namespace.id}/agents/${legacyAgent.id}/deploy`,
+  );
+  assert.equal(legacyDeploy.status, 400, JSON.stringify(legacyDeploy.body));
+  assert.equal(legacyDeploy.body.error.code, "CHANNEL_CREDENTIAL_BINDING_REQUIRED");
+  assert.equal(provider.calls.length, 1);
 });
 
 test("two embedded Agents independently save Teams configurations under one Installation opt-in", async (t) => {
-  const fixture = await createConsoleAppFixture(t, {
-    computeImplementation: "kubernetes-local",
-    channelRuntime: true,
-    experimentalEmbeddedChannels: true,
-    channelDrivers: createChannelProviders(),
-  });
-  await fixture.bootstrap();
+  const provider = await teamsDirectoryProvider(t);
+  const { fixture, createSource } = await teamsFixture(t, provider, true);
   const namespace = await fixture.createNamespace("Embedded Teams", { ready: true });
   const values = {
     agents: {
@@ -83,18 +149,15 @@ test("two embedded Agents independently save Teams configurations under one Inst
       msteams: {
         enabled: true,
         appId: teamsDirectoryContext.appId,
+        tenantId: teamsDirectoryContext.tenantId,
         appPassword: { source: "env", provider: "default", id: "MSTEAMS_APP_PASSWORD" },
       },
     },
   };
-  // Both ordinary Agent creates use the same Installation and distinct Configuration and Secret resources.
+  // Both ordinary Agent creates use the same Installation and distinct Configurations and Credential Sources.
   const agents = [];
   for (const name of ["First Teams Agent", "Second Teams Agent"]) {
-    const password = await fixture.createSecret(
-      namespace.id,
-      name + " password",
-      "synthetic-password",
-    );
+    const password = await createSource(namespace.id, name + " password", name + " password value");
     agents.push(
       await fixture.createAgent(
         namespace.id,
@@ -112,6 +175,42 @@ test("two embedded Agents independently save Teams configurations under one Inst
   const [first, second] = agents;
   assert.ok(first && second);
   assert.notEqual(first.id, second.id);
+  // Deployment must reach the Teams Driver with this embedded Agent's password.
+  provider.routes.set(`/${teamsDirectoryContext.tenantId}/oauth2/v2.0/token`, {
+    status: 401,
+    body: { error: "invalid_client" },
+  });
+  const deploy = await fixture.request(
+    "POST",
+    `/namespaces/${namespace.id}/agents/${first.id}/deploy`,
+  );
+  assert.equal(
+    deploy.body.error?.code,
+    "CHANNEL_CREDENTIAL_CREDENTIALS_REJECTED",
+    JSON.stringify(deploy.body),
+  );
+  assert.equal(
+    new URLSearchParams(provider.calls.at(-1)?.body).get("client_secret"),
+    "First Teams Agent password value",
+  );
+  // A second destination for the very same Source must not receive the Teams exception.
+  const extra = await createSource(namespace.id, "Additional source", "synthetic-extra");
+  const denied = await fixture.request("POST", `/namespaces/${namespace.id}/agents/validate`, {
+    body: {
+      name: "Unapproved export",
+      executionMode: "embedded",
+      configuration: {
+        kind: "agent",
+        values,
+        secretBindings: {
+          MSTEAMS_APP_PASSWORD: { source: extra.ref },
+          EXTRA_TOKEN: { source: extra.ref },
+        },
+      },
+    },
+  });
+  assert.equal(denied.status, 409, JSON.stringify(denied.body));
+  assert.match(denied.body.error.message, /require dedicated execution/);
   const configurations = `/namespaces/${namespace.id}/configurations`;
   const disabled = await fixture.request("PATCH", `${configurations}/${first.configurationId}`, {
     body: { values: { ...values, channels: { msteams: { enabled: false } } } },
@@ -124,13 +223,11 @@ test("two embedded Agents independently save Teams configurations under one Inst
 
 test("Agent-scoped Teams lookup uses the authorized password and Team roster, then saves native access IDs", async (t) => {
   const provider = await teamsDirectoryProvider(t);
-  const providers = createChannelProviders(undefined, { teamsRequest: provider.request });
-  const fixture = await createConsoleAppFixture(t, { channelDrivers: providers });
-  await fixture.bootstrap();
+  const { fixture, createSource } = await teamsFixture(t, provider);
   const namespace = await fixture.createNamespace("Teams lookup", { ready: true });
-  // A Secret created from a file often ends in a newline. The native Teams plugin trims the
+  // A credential pasted from a file often ends in a newline. The native Teams plugin trims the
   // password, and so do the deploy check and the lookup.
-  const password = await fixture.createSecret(
+  const password = await createSource(
     namespace.id,
     "Teams app password",
     "synthetic-teams-app-password\n",
@@ -139,7 +236,7 @@ test("Agent-scoped Teams lookup uses the authorized password and Team roster, th
   const path = `/namespaces/${namespace.id}/channel-directory/lookup`;
   const body = {
     provider: "msteams",
-    secretId: password.id,
+    sourceId: password.id,
     agentId: agent.id,
     context: teamsDirectoryContext,
   };
@@ -218,16 +315,12 @@ test("Agent-scoped Teams lookup uses the authorized password and Team roster, th
   assert.ok(Check(savedTeams, values));
   assert.deepEqual(values.channels.msteams.groupAllowFrom, [teamsMemberId]);
   assert.ok(values.channels.msteams.teams[teamsNativeId]);
-  // A foreign Secret must be rejected before any provider credential or directory I/O.
+  // A foreign Source must be rejected before any provider credential or directory I/O.
   const other = await fixture.createNamespace("Other Team", { ready: true });
-  const foreign = await fixture.createSecret(
-    other.id,
-    "Foreign password",
-    "synthetic-foreign-password",
-  );
+  const foreign = await createSource(other.id, "Foreign password", "synthetic-foreign-password");
   const before = provider.calls.length;
   const denied = await fixture.request("POST", path, {
-    body: { ...body, secretId: foreign.id, kind: "users" },
+    body: { ...body, sourceId: foreign.id, kind: "users" },
   });
   assert.notEqual(denied.status, 200);
   assert.equal(provider.calls.length, before);
@@ -252,11 +345,9 @@ test("Agent-scoped Teams lookup uses the authorized password and Team roster, th
 
 test("Teams lookup bounds pagination, rejects foreign continuations, and reports missing consent without changing access", async (t) => {
   const provider = await teamsDirectoryProvider(t);
-  const providers = createChannelProviders(undefined, { teamsRequest: provider.request });
-  const fixture = await createConsoleAppFixture(t, { channelDrivers: providers });
-  await fixture.bootstrap();
+  const { fixture, createSource } = await teamsFixture(t, provider);
   const namespace = await fixture.createNamespace("Teams directory errors", { ready: true });
-  const password = await fixture.createSecret(
+  const password = await createSource(
     namespace.id,
     "Teams app password",
     "synthetic-teams-password",
@@ -265,7 +356,7 @@ test("Teams lookup bounds pagination, rejects foreign continuations, and reports
   const path = `/namespaces/${namespace.id}/channel-directory/lookup`;
   const body = {
     provider: "msteams",
-    secretId: password.id,
+    sourceId: password.id,
     configurationId: agent.configurationId,
     context: teamsDirectoryContext,
     kind: "users",
