@@ -4,6 +4,7 @@ import type {
   HarnessAuthSnapshot,
 } from "../../packages/contracts/src/index.ts";
 import type { createKubernetesClientConfiguration } from "../../apps/controller/src/drivers/kubernetes/client.ts";
+import { channelEgressOptions } from "../helpers/channel-egress.ts";
 import { workspaceSetupFixture } from "../helpers/kubernetes-workspace-setup.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -183,6 +184,115 @@ export async function checkCanonicalGatewayChannelSecret() {
     ),
     /outside the admitted scope/,
   );
+}
+
+export async function checkEmbeddedGatewaySourceAndSecret() {
+  const {
+    revision: base,
+    driver: fixtureDriver,
+    namespace,
+    objects,
+  } = workspaceSetupFixture(true, true, undefined, {
+    runtime: {
+      transportSecretPrefix: "transport",
+      gatewayStorageClassName: "local-path",
+      channelEgress: channelEgressOptions,
+      proxy: { experimentalEmbeddedChannels: true },
+    },
+  });
+  const driver = concreteComputeDriver(fixtureDriver);
+  const target = { name: namespace, plane: "execution" } as const;
+  const source = {
+    ...driver["manifest"]("v1", "Secret", "ordinary", { namespaceId: base.namespaceId }, target),
+    data: { token: Buffer.from("ordinary-value").toString("base64") },
+  };
+  source.metadata.uid = "ordinary-uid";
+  objects.set(`Secret:${namespace}:ordinary`, source);
+  const revision = {
+    ...base,
+    secretDriverId: "kubernetes-secret",
+    configuration: {
+      ...base.configuration,
+      channels: {
+        msteams: {
+          enabled: true,
+          appPassword: { source: "env", provider: "default", id: "TEAMS_PASSWORD" },
+        },
+      },
+    },
+    gatewayTokenServiceInstanceId: randomUUID(),
+    secretBindings: {
+      ORDINARY: {
+        source: { kind: "secret" as const, namespaceId: base.namespaceId, id: "ordinary" },
+      },
+      TEAMS_PASSWORD: {
+        source: {
+          kind: "credential_source" as const,
+          namespaceId: base.namespaceId,
+          id: `cs_${randomUUID()}`,
+        },
+      },
+    },
+  };
+  const ordinary = {
+    name: "ORDINARY",
+    agentId: base.agentId,
+    namespaceId: base.namespaceId,
+    secretId: "ordinary",
+    backendRef: {
+      namespaceName: namespace,
+      name: "ordinary",
+      key: "token",
+      uid: source.metadata.uid,
+    },
+  };
+  // Canonical copies and Source staging must coexist even on a reconciliation retry.
+  const stagedNames = new Set<string>();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const context = {
+      ...authContext(revision),
+      secretEnvironment: [ordinary],
+      gatewayStartupCredentials: {
+        async authorize() {},
+        async resolve() {
+          return { TEAMS_PASSWORD: { value: "selected-password", sourceVersion: "v1" } };
+        },
+      },
+    };
+
+    if (attempt === 0) {
+      const ordinaryDriver = concreteComputeDriver(workspaceSetupFixture(true).driver);
+      assert.throws(
+        () => ordinaryDriver["secretEnvironmentForRevision"](revision, context, target),
+        /dedicated Harness/,
+      );
+    }
+    const validated = driver["secretEnvironmentForRevision"](revision, context, target);
+    const refs = await driver["deliverGatewaySecrets"](
+      revision,
+      target,
+      target,
+      validated,
+      context,
+    );
+    assert.equal(refs.length, 2);
+    for (const { name, backendRef } of refs) {
+      stagedNames.add(backendRef.name);
+      const staged = objects.get(`Secret:${namespace}:${backendRef.name}`);
+      assert.deepEqual(Object.keys(staged?.data ?? {}), [backendRef.key]);
+      assert.equal(
+        Buffer.from(staged!.data![backendRef.key]!, "base64").toString(),
+        name === "ORDINARY" ? "ordinary-value" : "selected-password",
+      );
+    }
+  }
+  // A replacement that disables Teams knows the old revision ID but has its own bindings.
+  await driver["deleteRetiredRevisionArtifacts"]({ ...revision, secretBindings: {} }, target, true);
+  assert.ok(objects.has(`Secret:${namespace}:ordinary`));
+  assert.equal(stagedNames.size, 2);
+  for (const name of stagedNames) {
+    assert.ok(!objects.has(`Secret:${namespace}:${name}`));
+  }
 }
 
 export async function checkGatewayCredentialAggregateLimit() {

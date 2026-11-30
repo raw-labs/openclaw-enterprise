@@ -20,7 +20,7 @@ import type { ControllerAuthority } from "./controller-authority.ts";
 import type { ControllerTransactions } from "./controller-transactions.ts";
 import {
   exactConfiguration,
-  requireDedicatedGatewaySources,
+  requireGatewaySourcePlacement,
   storedSecretBindings,
 } from "./configuration-operations.ts";
 import { enabledChannelEntries } from "./channel-secret-bindings.ts";
@@ -126,9 +126,11 @@ export function createDeploymentChannelChecks(dependencies: DeploymentChannelDep
     if (agent === undefined) {
       throw new ScopeViolationError("The Agent does not belong to the exact Namespace.");
     }
-    requireDedicatedGatewaySources(
+    await requireGatewaySourcePlacement(
       deployment.prepared.configuration.secretBindings,
       agent.executionMode,
+      dependencies.selectedCompute(),
+      () => deployment.prepared.configuration.values,
     );
     const configuration = await state.configurations.findConfiguration(
       deployment.target.namespaceId,

@@ -70,8 +70,13 @@ preparation. An omitted webhook path defaults to `/api/messages`. Custom paths,
 legacy webhook listeners and sovereign clouds fail admission before the worker
 can stop a predecessor. Draft saves may precede listener setup.
 `validateChannelSecretBindings` requires matching admitted Credential Source
-bindings. `deployment` projects the per-revision channel Secret only into the Gateway and records whether
-that serving Deployment owns a Teams callback.
+bindings. OCC asks the selected Compute Driver about each embedded Source
+binding. Kubernetes accepts the variable referenced by the Teams password when
+the Installation enables embedded Teams and managed egress. The worker rechecks
+the frozen bindings, Agent, Source and current authority before export.
+Kubernetes stages the password separately from ordinary Namespace Secret copies
+in the embedded workload namespace. Stop and retirement remove both revision
+Secrets. The serving Deployment records whether it owns a Teams callback.
 `configuration-rules.ts:requireChannelProxyEnvironment` refuses Agent-authored
 proxy environment overrides. After the worker verifies the revision's Envoy
 binding, `deployment` sets `HTTPS_PROXY` and, for Teams, `NODE_USE_ENV_PROXY=1`

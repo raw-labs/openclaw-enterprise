@@ -139,6 +139,7 @@ import { checkManagedReleaseDelivery } from "./kubernetes-managed-release-cases.
 import { checkChannelPolicyDiagnostic } from "./kubernetes-channel-policy-diagnostic-case.ts";
 import {
   checkCanonicalGatewayChannelSecret,
+  checkEmbeddedGatewaySourceAndSecret,
   checkGatewayCredentialAggregateLimit,
   checkDedicatedModelCredentialPreparation,
   checkExactAccountTokenEgress,
@@ -7675,6 +7676,11 @@ test(
 test(
   "Gateway credential staging refuses aggregate Secret data above 1 MiB",
   checkGatewayCredentialAggregateLimit,
+);
+
+test(
+  "embedded Teams password staging preserves ordinary Secrets through retries and retirement",
+  checkEmbeddedGatewaySourceAndSecret,
 );
 
 test(

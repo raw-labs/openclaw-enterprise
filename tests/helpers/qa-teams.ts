@@ -51,7 +51,7 @@ export async function verifyQaTeamsRejection(
     // Saving the Agent calls Compute admission without contacting Microsoft.
     // The Installation opt-in admits the Agent's own Teams Configuration.
     const save = () => fixture.api("PATCH", agentPath, { configurationId: agent.configurationId });
-    await assert.rejects(save(), /HTTP 400/);
+    await assert.rejects(save(), /HTTP 409/);
     const installation = structuredClone(fixture.configuration);
     const runtime = installation.drivers.compute.configuration.runtime;
     runtime.proxy = { experimentalEmbeddedChannels: true };

@@ -76,7 +76,7 @@ import {
 import type { AgentRuntimeCredentials } from "./agent-runtime-credentials.ts";
 import {
   rejectCrossNamespaceSecretSources,
-  requireDedicatedGatewaySources,
+  requireGatewaySourcePlacement,
   type ConfigurationOperations,
 } from "./configuration-operations.ts";
 import type { ControllerResourceValues } from "./controller-resource-values.ts";
@@ -307,7 +307,12 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         configurationInput.secretBindings,
         harnessAuth,
       );
-      requireDedicatedGatewaySources(configurationInput.secretBindings, executionMode);
+      await requireGatewaySourcePlacement(
+        configurationInput.secretBindings,
+        executionMode,
+        compute,
+        () => configurationInput.values,
+      );
       // Before the Channel Driver, which reads only an env SecretRef: it would answer a channel
       // credential reference form these rules name (an unbound name, `$NAME`, a fallback, other
       // text) with its generic binding refusal (finding 2506). Admission repeats them below.
@@ -782,7 +787,12 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
     // gateway or routing change makes the Compute Driver refuse the plan.
     if (!statusRead) {
       validateComputeAgentProvisioning(compute, plan.executionMode, plan.configuration.values);
-      requireDedicatedGatewaySources(plan.configuration.secretBindings, plan.executionMode);
+      await requireGatewaySourcePlacement(
+        plan.configuration.secretBindings,
+        plan.executionMode,
+        compute,
+        () => plan.configuration.values,
+      );
     }
     if (record.status === "failed") {
       // A failed plan does not keep its credential sources from deletion; say which is gone.
