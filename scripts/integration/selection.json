@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "repository": "raw-labs/openclaw-enterprise",
+  "integrationBranch": "codex/raw-integration-envoy-trial",
+  "upstream": {
+    "repository": "openclaw/openclaw-enterprise",
+    "commit": "eff6a35bbee5de7f7a6d24b222711cf4f6f63543"
+  },
+  "batch": {
+    "startingIntegration": "72f46c7ad199a110567e45a4506f8daf38873dfd",
+    "plannedInputs": [
+      {
+        "input": "bd35defdb11fb4204485ba2e0ef8f0963c0ba345",
+        "pullRequest": 40,
+        "operation": "Use the exact #40 tree once. It contains the selected #39 and #41 commits."
+      }
+    ],
+    "steps": [
+      {
+        "input": "bd35defdb11fb4204485ba2e0ef8f0963c0ba345",
+        "pullRequest": 40,
+        "operation": "Use the exact #40 tree once. It contains the selected #39 and #41 commits.",
+        "commit": "b8f1de0f9ef66f036e47ecd35fa4d08dac711351"
+      }
+    ],
+    "preservedMigrationPrefix": {
+      "commit": "eff6a35bbee5de7f7a6d24b222711cf4f6f63543",
+      "entryCount": 100
+    }
+  },
+  "features": [
+    {
+      "author": "miguelbranco80",
+      "baseRef": "codex/teams-envoy-base",
+      "commit": "d8d173d5fa973791473728f4b9d687b5ff50c854",
+      "comparisonBase": "3b0044f651c9d6f97b6b4f691bf883fd6fc2ab43",
+      "draft": false,
+      "forkState": "open",
+      "headRef": "codex/channel-provider-drivers",
+      "headRepository": "raw-labs/openclaw-enterprise",
+      "number": 41,
+      "status": "included",
+      "title": "RFC + impl: per-provider Channel Drivers with declared lookup fields"
+    },
+    {
+      "author": "miguelbranco80",
+      "baseRef": "codex/channel-provider-drivers",
+      "commit": "67b4e240b7bf2983a6a086f2e3c20b92afc45900",
+      "comparisonBase": "d8d173d5fa973791473728f4b9d687b5ff50c854",
+      "draft": true,
+      "forkState": "open",
+      "headRef": "codex/teams-envoy",
+      "headRepository": "raw-labs/openclaw-enterprise",
+      "number": 39,
+      "status": "included",
+      "title": "Impl: Microsoft Teams channels with managed Envoy egress"
+    },
+    {
+      "author": "miguelbranco80",
+      "baseRef": "codex/teams-envoy",
+      "commit": "bd35defdb11fb4204485ba2e0ef8f0963c0ba345",
+      "comparisonBase": "67b4e240b7bf2983a6a086f2e3c20b92afc45900",
+      "draft": true,
+      "forkState": "open",
+      "headRef": "codex/embedded-teams-envoy",
+      "headRepository": "raw-labs/openclaw-enterprise",
+      "number": 40,
+      "status": "included",
+      "title": "Trial embedded Teams with per-Agent Envoy egress"
+    }
+  ],
+  "excluded": [
+    {
+      "number": 2,
+      "reason": "The selected stack supplies the Teams driver."
+    },
+    {
+      "number": 17,
+      "reason": "The selected stack supplies the embedded opt-in."
+    },
+    {
+      "number": 36,
+      "reason": "The selected stack uses per-revision Envoy."
+    },
+    {
+      "number": 11,
+      "reason": "Custom profiles and Preset starters from the previous trial are outside this candidate."
+    }
+  ],
+  "compatibility": [],
+  "migrationMappings": [],
+  "integrationMigrations": [],
+  "previousQualification": {
+    "previousTestedCommit": "72f46c7ad199a110567e45a4506f8daf38873dfd",
+    "selectionPath": "scripts/integration/selection.json",
+    "limits": ["Previous results belong to the previous tree."]
+  },
+  "qualification": {
+    "status": "Fresh-install candidate. Exact-head qualification is tracked by the GitHub Actions runs for the published commit.",
+    "requiredChecks": [
+      "CI Required",
+      "CodeQL",
+      "Native controller and runtime smoke tests on AMD64 and ARM64",
+      "Disposable fresh installation"
+    ],
+    "precheck": {
+      "featureCommit": "bd35defdb11fb4204485ba2e0ef8f0963c0ba345",
+      "upstreamMigrations": "Complete migrations directory matches the selected upstream commit. The disposable PostgreSQL worker fixture initialized the schema and ran three credential delivery and revocation cases.",
+      "localChecks": "Teams, profile rendering and Kubernetes Compute: 466 passed and one Linux-only case skipped on macOS. TypeScript, lint, formatting, workspace, documentation and spec checks passed."
+    },
+    "limits": [
+      "In-place upgrade from alpha.22 (f4a0fd9f19659e076bda0d84d522eade8559318a, 85 receipts) is unsupported. First divergent receipt: 0054_agent_runtime_roles in alpha.22, 0054_credential_source_pat here. Manual migration is deferred.",
+      "Live signed embedded Teams and Connections checks belong to the separate disposable trial. No bundle or deployment is authorized."
+    ]
+  }
+}
