@@ -98,7 +98,7 @@ import type { createProvisioningWorker } from "./agent-provisioning-worker.ts";
 import {
   exactConfiguration,
   storedSecretBindings,
-  requireDedicatedGatewaySources,
+  requireGatewaySourcePlacement,
   type createConfigurationOperations,
 } from "./configuration-operations.ts";
 import type { createCredentialEgressAdmission } from "./credential-egress-admission.ts";
@@ -594,9 +594,10 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
     agent: Readonly<Agent>,
     compute: ComputeDriver,
     metadataBindings: Configuration["secretBindings"],
+    values: Configuration["values"],
   ) {
     const secretBindings = storedSecretBindings(metadataBindings);
-    requireDedicatedGatewaySources(secretBindings, agent.executionMode);
+    await requireGatewaySourcePlacement(secretBindings, agent.executionMode, compute, () => values);
     const bound = await dependencies.configuration.authorizeBindings(
       state,
       principalId,
@@ -1215,6 +1216,7 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
           lockedAgent,
           compute,
           metadata.secretBindings,
+          configuration.values,
         );
       const admittedConfiguration = agentRuntimeConfiguration(
         configuration.values,

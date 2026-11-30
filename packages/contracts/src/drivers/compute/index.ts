@@ -273,6 +273,12 @@ export interface ProtectedRepositoryNetworkPolicySaveContext {
 }
 
 export interface ComputeDriver extends Driver {
+  /** Explicit Installation consent for one Gateway Source to enter a shared embedded workload. */
+  allowsEmbeddedGatewaySource?(
+    configuration: Readonly<OpenClawConfigurationDocument>,
+    destination: string,
+  ): boolean;
+
   /** Read existing owner evidence without adopting, refreshing, or verifying a live execution. */
   repositoryWorkerRestartDisposition?(
     revision: Readonly<AgentRevision>,

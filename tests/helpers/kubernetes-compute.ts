@@ -14,6 +14,8 @@ interface TestKubernetesComputeDriverOptions {
   repositoryCredentials?: boolean | undefined;
   gatewayRuntime?: boolean | undefined;
   channelRuntime?: boolean | undefined;
+  experimentalEmbeddedChannels?: boolean;
+  channelsHostname?: string;
   routed?: boolean | undefined;
   privateStatus?: boolean | undefined;
   authentication?: KubernetesComputeDriverOptions["authentication"] | undefined;
@@ -47,6 +49,8 @@ export function createTestKubernetesComputeDriver(
     gatewayRuntime = false,
     // An Installation with runtime.channelEgress: isolated channel credentials and a reviewed proxy.
     channelRuntime = false,
+    experimentalEmbeddedChannels,
+    channelsHostname,
     channelDrivers = slackChannelDrivers,
     // false: runtime storage without gateway routing or node enrollment, which dedicated Agents
     // cannot use (provisioning and deployment admission refuse them).
@@ -79,6 +83,7 @@ export function createTestKubernetesComputeDriver(
       ...(placed
         ? {
             gatewayRouting: {
+              ...(channelsHostname ? { channels: { hostname: channelsHostname } } : {}),
               hostname: "agents.example.test",
               gatewayName: "gateways",
               gatewayNamespace: "controller",
@@ -120,6 +125,9 @@ export function createTestKubernetesComputeDriver(
               ...(modelProvider === undefined ? {} : { modelProvider }),
               gatewayStorageClassName: "local-path",
               ...(placed ? { gatewayNodeSelector: { "oce-role": "control" } } : {}),
+              ...(experimentalEmbeddedChannels === undefined
+                ? {}
+                : { proxy: { experimentalEmbeddedChannels } }),
               ...(channelRuntime ? { channelEgress: channelEgressOptions } : {}),
             },
           }

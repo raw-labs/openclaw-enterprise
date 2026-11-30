@@ -6411,7 +6411,13 @@ export class ControllerWorker {
         namespace?.status !== "ready" ||
         agent?.status !== "active" ||
         agent.desiredRuntimeState !== "running" ||
-        agent.executionMode !== "dedicated" ||
+        agent.executionMode !== revision.harness.mode ||
+        (agent.executionMode === "embedded" &&
+          Object.entries(revision.secretBindings ?? {}).some(
+            ([name, binding]) =>
+              binding.source.kind === "credential_source" &&
+              this.compute.allowsEmbeddedGatewaySource?.(revision.configuration, name) !== true,
+          )) ||
         agent.servicePrincipalId !== revision.servicePrincipalId ||
         (newest?.id !== revision.id && agent.activeRevisionId !== revision.id) ||
         stored?.configurationId !== revision.configurationId ||

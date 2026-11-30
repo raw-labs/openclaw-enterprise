@@ -36,7 +36,7 @@ authentication destinations are reserved for `harnessAuth`.
 
 The caller needs `operate` on the exact Source when saving or assigning the Configuration. Deployment checks exact Source `operate` for both the deployer and the Agent service principal. OCC-managed transactional Native IAM can create a missing Agent grant. With other IAM policies, the Agent must already have access. See [Credential Source grants](../credential-sources.md#bind-a-source-to-an-agent).
 
-Explicit selection can reuse a Source already used by a model preset, Connection Template, or Credential Proxy. The dedicated Gateway receives a usable copy outside the Proxy's request restrictions. Other TokenService owners, embedded execution, and other Compute Drivers cannot deploy Source bindings until qualified. Active Slack credential fields require Source bindings, including the `appToken`, `botToken`, `signingSecret`, `userToken`, and `relay.authToken` fields of named accounts. The Teams `appPassword` also requires a Source binding. The Slack Channel Driver validates app and bot tokens, and the Teams Channel Driver validates the app password. The Gateway consumes the other fields directly.
+Explicit selection can reuse a Source already used by a model preset, Connection Template, or Credential Proxy. The dedicated Gateway receives a usable copy outside the Proxy's request restrictions. For [opted-in embedded Teams](../drivers/kubernetes-compute/channel-egress.md#embedded-teams-evaluation), the shared Agent can receive only the Source bound to its bot password. Other embedded Source exports are refused. Active Slack credential fields require Source bindings, including the `appToken`, `botToken`, `signingSecret`, `userToken`, and `relay.authToken` fields of named accounts. The Teams `appPassword` also requires a Source binding. The Slack Channel Driver validates app and bot tokens, and the Teams Channel Driver validates the app password. The Gateway consumes the other fields directly.
 
 Kubernetes Compute stages Source values in a Secret for each Agent revision. A replacement Pod for that running revision reuses the staged value; a managed redeploy reads the current Source. Revocation prevents a later managed start but does not erase the running Gateway's environment. See [Gateway startup credentials](../drivers/kubernetes-compute/gateway-credentials.md) for cleanup and access.
 
@@ -296,11 +296,11 @@ application password is an environment SecretRef:
 }
 ```
 
-For Slack or Teams setup, use a dedicated Agent with Kubernetes Compute and OCC TokenService:
+For Slack or Teams, use Kubernetes Compute and OCC TokenService. Embedded Teams also requires the Installation opt-in.
 
 1. In **Credentials**, [create a ready static Source](../credential-sources/managed-static.md#console) for each Slack credential and the Teams app password, or reuse an existing Source in the Agent's Namespace. Creation requires `credential_source:create` on that Namespace.
 2. Enable the native Slack or Teams plugin and select the Sources in the Agent's Channel or Configuration editor. Saving requires `configuration:create` or `configuration:update` and `credential_source:operate` on each selected Source. Preserve the Agent's model settings.
-3. Deploy the updated Agent with `agent:deploy` and exact Source `operate` permission. The Agent service principal also needs exact Source `operate`. Managed transactional Native IAM can grant it during admission. Kubernetes Compute projects revision-scoped copies only into the dedicated Gateway. See [Gateway startup credentials](../drivers/kubernetes-compute/gateway-credentials.md).
+3. Deploy the updated Agent with `agent:deploy` and exact Source `operate` permission. The Agent service principal also needs exact Source `operate`. Managed transactional Native IAM can grant it during admission. Kubernetes Compute projects revision-scoped copies into the selected Gateway. See [Gateway startup credentials](../drivers/kubernetes-compute/gateway-credentials.md).
 
 Teams message ingress uses the separate **channels** listener and an exact
 Agent-specific POST route to the native `/api/messages` handler. Its SDK validates

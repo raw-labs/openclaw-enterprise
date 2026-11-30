@@ -8,7 +8,7 @@ import type { IAMPolicyOperations } from "./iam-policy-operations.ts";
 import {
   storedSecretBindings,
   rejectCrossNamespaceSecretSources,
-  requireDedicatedGatewaySources,
+  requireGatewaySourcePlacement,
 } from "./configuration-operations.ts";
 import { isManagedTokenServiceSource } from "./credential-source-metadata.ts";
 import {
@@ -481,7 +481,13 @@ export function createAgentDraftOperations(dependencies: AgentDraftDependencies)
       rejectDraftRepositorySources(sources);
       const agentId = dependencies.nextAgentId();
       const configurationBindings = storedSecretBindings(existingConfiguration.secretBindings);
-      requireDedicatedGatewaySources(configurationBindings, executionMode);
+      const existingValues = dependencies.savedConfigurationReader(existingConfiguration);
+      await requireGatewaySourcePlacement(
+        configurationBindings,
+        executionMode,
+        dependencies.selectedCompute(),
+        async () => (await existingValues()).values,
+      );
       await dependencies.authorizeBindings(state, principalId, namespace.id, configurationBindings);
       await authorizeNetworkProxySecret(
         state,
@@ -673,7 +679,12 @@ export function createAgentDraftOperations(dependencies: AgentDraftDependencies)
       // The form saves the Configuration first, so its content rules answer first, in
       // createConfiguration's order.
       rejectCrossNamespaceSecretSources(namespace.id, secretBindings, undefined);
-      requireDedicatedGatewaySources(secretBindings, executionMode);
+      await requireGatewaySourcePlacement(
+        secretBindings,
+        executionMode,
+        dependencies.selectedCompute(),
+        () => values,
+      );
       const configurationDriver = dependencies.configurationDriver();
       // Use one unsaved Configuration for Driver admission and Agent topology checks.
       const configuration: Configuration = Object.freeze({
@@ -884,9 +895,14 @@ export function createAgentDraftOperations(dependencies: AgentDraftDependencies)
       // Configuration write (or naming another Configuration) can replace them, so loosening this
       // would not unblock the Agent. SecretBindingDriverError names that fix.
       const secretBindings = storedSecretBindings(configuration.secretBindings);
-      requireDedicatedGatewaySources(secretBindings, input.executionMode ?? agent.executionMode);
-      await dependencies.authorizeBindings(state, principalId, namespace.id, secretBindings);
       const savedConfiguration = dependencies.savedConfigurationReader(configuration);
+      await requireGatewaySourcePlacement(
+        secretBindings,
+        input.executionMode ?? agent.executionMode,
+        dependencies.selectedCompute(),
+        async () => (await savedConfiguration()).values,
+      );
+      await dependencies.authorizeBindings(state, principalId, namespace.id, secretBindings);
       const selectedProxy = requestedProxy === undefined ? agent.networkProxy : requestedProxy;
       if (selectedProxy != null) {
         await admitNetworkProxy(

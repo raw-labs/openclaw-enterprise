@@ -1795,10 +1795,17 @@ preflight_startup() {
   suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
   if [[ "$preflight_action" == job && -s "${agent_drafts:-}" ]]; then
     drafts="$evidence_dir/inventory/agent-drafts.json.gz"
-    if [[ "$channel_egress_enabled" == true ]]; then
+    local -a draft_command=(drafts)
+    local embedded_channel_egress
+    embedded_channel_egress=$(yq -p=yaml -r '.drivers.compute.configuration.runtime | (.proxy.experimentalEmbeddedChannels == true and .channelEgress != null)' "$candidate_installation") ||
+      die "cannot read the candidate Installation for the channel direct-egress forecast; no ${writer_qualifier}OCC writer was stopped."
+    if [[ "$channel_egress_enabled" == true || "$embedded_channel_egress" == true ]]; then
       channel_targets="$evidence_dir/inventory/channel-targets.json.gz"
+      if [[ "$channel_egress_enabled" != true ]]; then
+        draft_command+=(--embedded-only)
+      fi
     fi
-    node scripts/upgrade-startup-preflight.ts drafts "$agent_drafts" "$candidate_installation" \
+    node scripts/upgrade-startup-preflight.ts "${draft_command[@]}" "$agent_drafts" "$candidate_installation" \
       "$drafts" "$channel_targets" >/dev/null || drafts_status=$?
     [[ -s "$channel_targets" ]] || channel_targets=''
     if ((drafts_status == 3)); then

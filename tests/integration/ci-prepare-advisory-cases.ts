@@ -53,7 +53,7 @@ const fullQa = [
     "console-secrets,http-chat,gateway-startup-credentials,teams",
     false,
   ),
-  qaRow("kubernetes", "OpenClaw", "http-chat", true),
+  qaRow("kubernetes", "OpenClaw", "http-chat,teams", true),
   qaRow("compose", "OpenClaw", "http-chat", true),
 ];
 

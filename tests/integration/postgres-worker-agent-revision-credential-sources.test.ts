@@ -33,6 +33,8 @@ import {
   openShellProviderName,
 } from "../../apps/controller/src/backends/openshell.ts";
 import { BUILTIN_CODEX_OAUTH_PRESET } from "../../apps/controller/src/backends/token-service/codex-oauth-preset.ts";
+import { createChannelProviders } from "../../apps/controller/src/drivers/channel/index.ts";
+import type { ComputeRevisionContext } from "../../packages/contracts/src/index.ts";
 import { SlackChannelDriver } from "../../apps/controller/src/drivers/channel/slack.ts";
 import { OpenShellCredentialProxyDriver } from "../../apps/controller/src/drivers/credential-proxy/openshell.ts";
 import { prepareOccTokenServiceProviderCopy } from "../../apps/controller/src/drivers/credential-proxy/openshell-pushed-provider.ts";
@@ -77,9 +79,21 @@ after(cases.cleanup);
 async function gatewaySourceWorkerFixture(
   fixture: RevisionFixture,
   context: TestContext,
-  options: { channelRuntime?: boolean } = {},
+  options: { channelRuntime?: boolean; embeddedTeams?: boolean } = {},
 ) {
+  const channelDrivers = options.embeddedTeams
+    ? createChannelProviders(undefined, {
+        teamsRequest: async () => Response.json({ access_token: "fixture-token" }),
+      })
+    : undefined;
   const compute = createTestKubernetesComputeDriver(fixture.compute.id, {
+    ...(channelDrivers
+      ? {
+          channelDrivers,
+          experimentalEmbeddedChannels: true,
+          channelsHostname: "callbacks.example.test",
+        }
+      : {}),
     gatewayRuntime: true,
     ...(options.channelRuntime === undefined ? {} : { channelRuntime: options.channelRuntime }),
     privateStatus: true,
@@ -119,6 +133,9 @@ async function gatewaySourceWorkerFixture(
   for (const driver of [compute, secretDriver]) {
     controller.registerDriver(driver);
     controller.selectDriver(driver.capability, driver.id);
+  }
+  if (channelDrivers) {
+    controller.installChannelDrivers(channelDrivers);
   }
   await installTokenServiceDriver(controller, runtime, fixture.state);
   assert.ok(controller.selectedDriver("token_service") instanceof OCCTokenServiceDriver);
@@ -804,6 +821,90 @@ cases.revisionTest(
     } finally {
       gate.release.resolve();
       await changedDeploy.catch(() => undefined);
+    }
+  },
+);
+
+cases.revisionTest(
+  "an embedded Teams worker hands off only its bot password and refuses a revoked grant before launch",
+  async (fixture, context) => {
+    const { controller, compute, runtime, namespaceId, enroll } = await gatewaySourceWorkerFixture(
+      fixture,
+      context,
+      { channelRuntime: true, embeddedTeams: true },
+    );
+    const configDriver = createTestConfigurationDriver({
+      id: "embedded-source-config",
+      exact: true,
+    });
+    controller.registerDriver(configDriver);
+    controller.selectDriver("configuration", configDriver.id);
+    const password = randomUUID();
+    const bot = await enroll(password);
+    const model = await controller.createSecret(fixture.actor.id, {
+      namespaceId,
+      name: "Model",
+      value: randomUUID(),
+    });
+    const configuration = await controller.createConfiguration(fixture.actor.id, {
+      namespaceId,
+      kind: "agent",
+      values: {
+        ...createHarnessConfiguration("openclaw", "gpt-4.1"),
+        channels: {
+          msteams: {
+            enabled: true,
+            appId: randomUUID(),
+            tenantId: randomUUID(),
+            appPassword: { source: "env", provider: "default", id: "TEAMS_PASSWORD" },
+          },
+        },
+      },
+      secretBindings: { TEAMS_PASSWORD: { source: bot.ref } },
+    });
+    const agent = await controller.createAgent(
+      fixture.actor.id,
+      {
+        namespaceId,
+        name: "Embedded Teams worker",
+        configurationId: configuration.id,
+        executionMode: "embedded",
+        harnessAuth: { method: "api_key", source: model.ref },
+      },
+      resolveApprovedHarness,
+    );
+    const revision = await controller.deployAgent(
+      fixture.actor.id,
+      { namespaceId, agentId: agent.id },
+      resolveApprovedHarness,
+    );
+
+    // Hold Compute at its real worker handoff. The callbacks perform OCC TokenService custody
+    // and PostgreSQL authorization while the worker owns the revision's Work claim.
+    let handoff: ComputeRevisionContext["gatewayStartupCredentials"];
+    const release = Promise.withResolvers<void>();
+    context.mock.method(
+      compute,
+      "prepareRevision",
+      async (candidate: { id: string }, input: ComputeRevisionContext) => {
+        assert.equal(candidate.id, revision.id);
+        handoff = input.gatewayStartupCredentials;
+        await release.promise;
+        throw new Error("Fixture stopped before Kubernetes launch.");
+      },
+    );
+    try {
+      await fixture.start(compute, { transformDrivers: () => runtime });
+      const delivery = await waitFor("embedded Gateway credential handoff", async () => handoff);
+      const signal = AbortSignal.timeout(15000);
+      const entries = await delivery.resolve(signal);
+      assert.deepEqual(Object.keys(entries), ["TEAMS_PASSWORD"]);
+      assert.ok(entries.TEAMS_PASSWORD?.value === password);
+      await delivery.authorize(signal);
+      await removeSourceGrant(fixture, agent, bot.id);
+      await assert.rejects(delivery.authorize(signal), /authoriz|grant|denied|permission/i);
+    } finally {
+      release.resolve();
     }
   },
 );

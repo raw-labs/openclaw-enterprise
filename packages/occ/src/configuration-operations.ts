@@ -1,5 +1,6 @@
 import type { IAMPolicyOperations } from "./iam-policy-operations.ts";
 import {
+  type ComputeDriver,
   isSecretHarnessAuth,
   normalizeSecretBindings,
   type Configuration,
@@ -150,15 +151,25 @@ export function storedSecretBindings(input: unknown): SecretBindings {
   }
 }
 
-/** TokenService export is supported only by a separate Gateway workload. */
-export function requireDedicatedGatewaySources(
+/** Evaluate the saved Configuration only when an embedded Agent requests a Source export. */
+export async function requireGatewaySourcePlacement(
   bindings: SecretBindings | undefined,
   executionMode: HarnessExecutionMode,
-): void {
-  if (
-    executionMode !== "dedicated" &&
-    Object.values(bindings ?? {}).some(({ source }) => source.kind === "credential_source")
-  ) {
+  compute: ComputeDriver | undefined,
+  configuration: () =>
+    Readonly<OpenClawConfigurationDocument> | Promise<Readonly<OpenClawConfigurationDocument>>,
+): Promise<void> {
+  if (executionMode === "dedicated") {
+    return;
+  }
+  const sources = Object.entries(bindings ?? {}).filter(
+    ([, binding]) => binding.source.kind === "credential_source",
+  );
+  if (sources.length === 0) {
+    return;
+  }
+  const values = await configuration();
+  if (!sources.every(([name]) => compute?.allowsEmbeddedGatewaySource?.(values, name) === true)) {
     throw new ResourceStateConflictError(
       "Gateway Credential Source bindings require dedicated execution.",
     );
