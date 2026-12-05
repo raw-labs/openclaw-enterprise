@@ -145,6 +145,13 @@ try {
     let node: Element | null | undefined;
     while (Date.now() < deadline) {
       node = actionTarget(action);
+      // Create Agent keeps each section in a tab: select the tab that holds the target.
+      const tab = node
+        ?.closest('[id^="create-panel-"][role="tabpanel"][hidden]')
+        ?.getAttribute("aria-labelledby");
+      if (tab) {
+        document.getElementById(tab)?.click();
+      }
       if (
         node &&
         !isDisabled(node) &&
@@ -175,7 +182,7 @@ try {
       if (!hasValue(node)) {
         throw new Error(`Story action target has no editable value: ${JSON.stringify(action)}`);
       }
-      if (node.getAttribute("role") === "combobox" && !node.closest(".slack-directory-field")) {
+      if (node.getAttribute("role") === "combobox" && !node.closest(".channel-directory-field")) {
         node.focus();
         node.value = action.value === "__openclaw_create_secret__" ? "" : action.value;
         node.dispatchEvent(new Event("input", { bubbles: true }));

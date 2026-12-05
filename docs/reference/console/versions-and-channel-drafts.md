@@ -2,7 +2,7 @@
 
 This page details the Agent detail page of the [platform console](../console.md):
 tabs and drafts, deployment details, diagnostics, authentication, versions, and the
-Slack channel editor with its Credential Source selectors.
+Slack and Teams channel editors with their Credential Source selectors.
 
 Agent tabs change only their panel; Back/Forward restores the selected tab.
 Unsaved JSON, plugin policies, workspace text, authentication, Slack drawers,
@@ -47,6 +47,10 @@ expand it. Later routine polls preserve your expanded or folded choice through
 queued/running updates and transient read failures, including recovery. A final
 refusal reveals its error; an explicit refresh of a failed read also reveals the
 error, even if unchanged. Refreshing unchanged healthy evidence keeps your choice.
+If the version list reports that a completed deployment failed, the Console clears the earlier
+success and reads the record again. If the two still disagree, use **Refresh deployment**
+or **Refresh record** to check again.
+
 The viewed version retains its own result. A failed shared read clears that
 version's older result and shows the error outside the fold, with one visible
 alert for the same failure. An older in-flight success cannot restore that result.
@@ -76,15 +80,10 @@ deployment while that grant is missing. A refused or failed grant request offers
 without repeating the Agent update. Partial saves survive navigation. Grants do not prove runtime or
 provider readiness.
 
-Configuration summaries show bound Secret names and IDs for the viewed
-draft or version. Slack credential summaries show bound Source references. Names require exact same-Namespace Secret `read`; a denied
-read says a Secret is bound and its name is hidden, with the ID in the tooltip, and
-missing or failed reads show the ID with **Metadata unavailable**. For a caller
-who is not an Installation administrator, a Secret that the readable Secret list
-leaves out is not read: it shows as unavailable, because the caller cannot read
-it or it was deleted, with the ID in the tooltip. **No Secret
-bound** means no binding. Values are never read, and metadata does not prove
-credential validity.
+Configuration and Slack credential summaries show Source references for the viewed draft or
+version. Direct Harness Secret names require exact same-Namespace Secret `read`; an unlisted
+Secret is not read and appears unavailable with its ID. **No Secret bound** applies only to a
+direct Harness Secret. Console does not read credential values, and metadata does not prove validity.
 
 AgentRevision snapshots cannot be edited, rolled back, or redeployed.
 **Draft credentials** and **Draft repositories** link to the saved draft when the Console
@@ -96,16 +95,24 @@ separate facts, and startup evidence does not establish live gateway health; see
 [deployment guide](../../guides/deploy/production-agents.md#configure-the-agent-runtime)
 and [deployment reference](../agents/deployment.md#versions-and-deployment).
 
-Channels edits the saved Slack draft. Teams credentials and Bot Framework ingress
-require operator setup; Teams has no editor, its settings remain in Configuration
-JSON, and it blocks Console deployment. Saving Slack patches `values` and
-includes `secretBindings` only for changed tokens. Existing plugin allowlists are
+Channels edits saved Slack and Microsoft Teams drafts. Teams exposes app and
+tenant IDs, an app-password Credential Source, one team with selected channels, mentions,
+and separate personal-message access. Advanced shapes, including native group
+access based only on sender allowlists, disable the editor and remain
+inspectable in Configuration JSON. Operator-configured public callback routing
+and proxy egress are required before Teams deployment; see
+[Teams setup](../../guides/integrations/teams.md).
+Saving channel settings patches `values` and includes `secretBindings` for changed
+credentials. Existing plugin allowlists are
 extended; omitted ones stay omitted. Channel allowlists remain native
 Configuration changes, and shared Configurations can affect other Agents' future
 deployments.
 
 Before saving, Agent and Configuration reads verify association and generation;
-concurrent changes can still race the PATCH. Refresh after a conflict. An
+concurrent changes can still race the PATCH. After a conflict, **Reload draft**
+reapplies edited fields over current settings. Slack and Teams access lists carry
+additions and removals, preserving another editor's revocations. Review the
+reapplied edits before saving. An
 unconfirmed PATCH may have succeeded and is never replayed automatically: it shows **Outcome unknown** and disables
 channel writes until Refresh loads saved state. **Disable Slack** changes only
 the draft, not access, execution, or saved versions.

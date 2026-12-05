@@ -1,4 +1,5 @@
 import {
+  createHarnessKey,
   createSlackValidationFixture,
   invalidInlinePlans,
   provisioningRequestBody,
@@ -43,6 +44,7 @@ import {
   createInjectedControllerFixture,
   createNamespace,
   createProvisioningCapableComputeDriver,
+  enrollStaticSource,
   grantAgentSourceOperate,
   identifier,
   injectedRequest,
@@ -53,6 +55,7 @@ import { fetchLoopback } from "../helpers/console-fixture-transport.ts";
 import { importedPluginPackage } from "../helpers/imported-plugin-package.mjs";
 import { DEDICATED_OPENCLAW_SUPPORT } from "../helpers/sandbox-driver.ts";
 import { assertApiError } from "../helpers/api-error.ts";
+import { createChannelProviders } from "../../apps/controller/src/drivers/channel/index.ts";
 import { SlackChannelDriver } from "../../apps/controller/src/drivers/channel/slack.ts";
 import { validateModelCredentialReferences } from "../../apps/controller/src/drivers/configuration/model-auth.ts";
 import { createHarnessConfiguration } from "../helpers/harness-configuration.ts";
@@ -1197,13 +1200,17 @@ async function assertNoAgentsInNamespace(fixture, namespaceId, message) {
   assert.deepEqual(agents, [], message);
 }
 
-test("Agent provisioning API validates inline configuration with existing Secret references", async () => {
+const qualifiedGatewayDelivery = (compute, owner) =>
+  compute.id === "compute-provisioning-api" && owner.implementation === "occ/token-service";
+
+test("Agent provisioning validates a Configuration Source and a separate Harness Secret", async () => {
   const computeDriver = createProvisioningCapableComputeDriver();
   const configurationDriver = createProvisioningCapableConfigurationDriver();
   const logLines = [];
   const controller = await configuredController({
     computeDriver,
     configurationDriver,
+    gatewayStartupSourceDelivery: qualifiedGatewayDelivery,
     logger: createOccLogger({
       component: "occ-api",
       level: "info",
@@ -1229,24 +1236,22 @@ test("Agent provisioning API validates inline configuration with existing Secret
   const provision = (body) => controller.request("POST", provisionPath, { body });
 
   await fixture.controller.handleNamespaceLifecycle(fixture.principal.id, namespace.id, "ready");
-  const modelApiKey = await controller.request("POST", `/namespaces/${namespace.id}/secrets`, {
-    body: { name: "model-api-key", value: `model-key-${randomUUID()}` },
-  });
-  assert.equal(modelApiKey.status, 201, JSON.stringify(modelApiKey.body));
-  const toolApiKey = await controller.request("POST", `/namespaces/${namespace.id}/secrets`, {
-    body: { name: "tool-api-key", value: `tool-key-${randomUUID()}` },
-  });
-  assert.equal(toolApiKey.status, 201, JSON.stringify(toolApiKey.body));
-  const secrets = { modelApiKey: modelApiKey.data, toolApiKey: toolApiKey.data };
-  const requestBody = (overrides) => provisioningRequestBody(namespace.id, secrets, overrides);
+  const modelRef = await createHarnessKey(controller, namespace.id);
+  const { source: tool } = await enrollStaticSource(
+    controller,
+    namespace.id,
+    "tool-api-key",
+    `tool-key-${randomUUID()}`,
+  );
+  const requestBody = ({ configuration, ...overrides } = {}) =>
+    provisioningRequestBody(
+      modelRef,
+      { secretBindings: { TOOL_API_KEY: { source: tool.ref } }, ...configuration },
+      overrides,
+    );
 
   const foreignNamespaceId = `ns_${randomUUID()}`;
-  const invalidPlans = invalidInlinePlans(
-    requestBody,
-    modelApiKey.data.ref,
-    toolApiKey.data.ref,
-    foreignNamespaceId,
-  );
+  const invalidPlans = invalidInlinePlans(requestBody, modelRef, tool.ref, foreignNamespaceId);
   const state = {
     controller,
     fixture,
@@ -1535,9 +1540,6 @@ async function bindSlackDeploymentCredentials(fixture, namespaceId, agent, { app
   }
 }
 
-const qualifiedSlackDelivery = (compute, owner) =>
-  compute.id === "compute-provisioning-api" && owner.implementation === "occ/token-service";
-
 test("Agent provisioning and deploy name a refused channel token reference form before Slack validation", async () => {
   // Finding 2506: provisioning ran the Slack Channel Driver's check before the Configuration rules
   // Configuration save applies. That check reads only an env SecretRef, so every refused string
@@ -1554,7 +1556,7 @@ test("Agent provisioning and deploy name a refused channel token reference form 
       implementation: "occ/kubernetes",
     },
     configurationDriver,
-    gatewayStartupSourceDelivery: qualifiedSlackDelivery,
+    gatewayStartupSourceDelivery: qualifiedGatewayDelivery,
   });
   await runChannelReferenceRefusals(controller, configurationDriver, assertNoAgentsInNamespace);
 });
@@ -1563,7 +1565,7 @@ test("Slack validation rejects swapped credentials and preserves authorization",
   const controller = await configuredController({
     computeDriver: createProvisioningCapableComputeDriver(),
     configurationDriver: createProvisioningCapableConfigurationDriver(),
-    gatewayStartupSourceDelivery: qualifiedSlackDelivery,
+    gatewayStartupSourceDelivery: qualifiedGatewayDelivery,
   });
   const { fixture, namespace, base, app, bot, saveConfiguration, createAgent, provision } =
     await createSlackValidationFixture(controller, "slack-admission");
@@ -1594,7 +1596,7 @@ test("Slack validation rejects swapped credentials and preserves authorization",
     },
   });
   assertApiError(foreign, 400, "INVALID_REQUEST");
-  assert.equal(foreign.body.error.message, "Secret references cannot cross Namespaces.");
+  assert.equal(foreign.body.error.message, "Credential Source references cannot cross Namespaces.");
   assert.equal(calls, 0);
   const swapped = await provision(configuration);
   assertApiError(swapped, 400, "CHANNEL_CREDENTIAL_ROLE_MISMATCH");
@@ -1698,7 +1700,7 @@ test("Slack validation reads a whole ${NAME} token as the env SecretRef it binds
   const controller = await configuredController({
     computeDriver: createProvisioningCapableComputeDriver(),
     configurationDriver: createProvisioningCapableConfigurationDriver(),
-    gatewayStartupSourceDelivery: qualifiedSlackDelivery,
+    gatewayStartupSourceDelivery: qualifiedGatewayDelivery,
   });
   const { fixture, namespace, base, app, bot, saveConfiguration, createAgent, provision } =
     await createSlackValidationFixture(controller, "slack-whole-reference");
@@ -1744,20 +1746,23 @@ test("Slack activation without managed egress fails before provider transport", 
   const controller = await configuredController({
     computeDriver: createProvisioningCapableComputeDriver(),
     configurationDriver: createProvisioningCapableConfigurationDriver(),
-    gatewayStartupSourceDelivery: qualifiedSlackDelivery,
+    gatewayStartupSourceDelivery: qualifiedGatewayDelivery,
   });
   const { fixture, namespace, base, app, bot, saveConfiguration, createAgent, provision } =
     await createSlackValidationFixture(controller, "slack-no-route");
   // Managed routing is a precondition even if another API egress grant could
   // reach Slack. Admission must not probe a direct-internet fallback.
   let calls = 0;
-  const channel = new SlackChannelDriver(
-    async () => {
-      calls++;
-      throw new Error("Unexpected provider transport without managed routing");
+  // Production composition expects the managed listener; the direct seam must stay unused.
+  const [{ driver: channel }] = createChannelProviders(
+    [{ id: "slack-channel", configuration: {} }],
+    {
+      expectProxy: true,
+      request: async () => {
+        calls++;
+        throw new Error("Unexpected provider transport without managed routing");
+      },
     },
-    undefined,
-    { expectProxy: true },
   );
   fixture.controller.installChannelDrivers([{ provider: "slack", driver: channel }]);
   const configuration = slackValidationConfiguration({

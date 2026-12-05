@@ -52,6 +52,7 @@ type FixtureScenario = Parameters<typeof createConfigurationStore>[0] &
     namespaceStatus?: string;
     sessionUser?: unknown;
     extraSecrets?: readonly { id: string; name: string }[];
+    teamsBindings?: boolean;
     slackBindings?: boolean | "app" | readonly string[];
     auth?: null | string;
     namespaceDeleteOutcome?: string;
@@ -89,7 +90,6 @@ type FixtureScenario = Parameters<typeof createConfigurationStore>[0] &
     secretCallerPermissions?: { update?: boolean; delete?: boolean };
     secretConsumers?: {
       agents: readonly string[];
-      configurations: readonly string[];
       credentialSources: readonly string[];
       provisioningRequests: readonly string[];
       unreadable: number;
@@ -183,10 +183,14 @@ const namespaceId = "ns_00000000-0000-4000-8000-000000000001";
 const lookupSiblingNamespaceId = "ns_00000000-0000-4000-8000-000000000003";
 const candidateRevisionId = "rev_00000000-0000-4000-8000-000000000007";
 const secretRef = (id: string): SecretReference => ({ kind: "secret", namespaceId, id });
-const slackSources: Record<string, { id: string; name: string }> = {
+const channelSources: Record<string, { id: string; name: string }> = {
   SLACK_APP_TOKEN: { id: "cs_00000000-0000-4000-8000-000000000041", name: "Slack app token" },
   SLACK_BOT_TOKEN: { id: "cs_00000000-0000-4000-8000-000000000042", name: "Slack bot token" },
   SLACK_BACKUP_TOKEN: { id: "cs_00000000-0000-4000-8000-000000000043", name: "Slack backup token" },
+  MSTEAMS_APP_PASSWORD: {
+    id: "cs_00000000-0000-4000-8000-000000000044",
+    name: "Teams app password",
+  },
 };
 const sourceRef = (id: string) => ({ kind: "credential_source" as const, namespaceId, id });
 const auth: HarnessAuthBinding = { method: "api_key", source: secretRef("sec_demo_model") };
@@ -230,13 +234,14 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
   const credentialSources = new Map<string, StoredCredentialSource>(
     (scenario.initialCredentialSources ?? []).map((source) => [source.id, source]),
   );
-  // Slack and Create Agent previews use simulated public Credential Source metadata.
-  const sourceBackedSlack =
+  // Channel and Create Agent previews use simulated public Credential Source metadata.
+  const sourceBackedChannels =
     scenario.group === "Pages/Create Agent" ||
     scenario.group === "Flows" ||
-    Boolean(scenario.slack);
-  if (sourceBackedSlack) {
-    for (const { id, name } of Object.values(slackSources)) {
+    Boolean(scenario.slack) ||
+    Boolean(scenario.teams);
+  if (sourceBackedChannels) {
+    for (const { id, name } of Object.values(channelSources)) {
       credentialSources.set(id, {
         id,
         namespaceId,
@@ -317,10 +322,7 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
     {
       id: "sa_demo",
       name: "Research service",
-      credential: {
-        kind: "access_token",
-        sourceId: "cs_00000000-0000-4000-8000-000000000010",
-      },
+      credentialSourceId: "cs_00000000-0000-4000-8000-000000000010",
       backendId: "chatgpt-demo",
       status: "active",
       createdAt,
@@ -342,6 +344,12 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
     config.generation = 2;
     config.values.agents.defaults.model = "codex/gpt-5.1";
   }
+  if (scenario.teams && scenario.teamsBindings !== false) {
+    config.secretBindings.MSTEAMS_APP_PASSWORD = {
+      source: sourceRef(channelSources.MSTEAMS_APP_PASSWORD!.id),
+      delivery: { type: "env" },
+    };
+  }
   if (scenario.slack && scenario.slackBindings !== false) {
     const keys =
       typeof scenario.slackBindings === "object"
@@ -350,7 +358,7 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
           ? ["SLACK_APP_TOKEN"]
           : ["SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"];
     for (const key of keys) {
-      const source = slackSources[key];
+      const source = channelSources[key];
       if (!source) {
         throw new Error(`Unsupported simulated Slack binding ${key}`);
       }
@@ -487,6 +495,12 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
     if (path === "/api/auth/sign-out" && method === "POST") {
       signedIn = false;
       return response({});
+    }
+    if (
+      scenario.oauthCatalog === "discovery-loading" &&
+      path === "/credential-clients/github-app/preview"
+    ) {
+      return new Promise<Response>(() => {});
     }
     const templateResponse = templates(path, method, body, url.searchParams);
     if (templateResponse) {
@@ -708,6 +722,42 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
           /^agents\/[^/]+\/repository-options$/.test(resource)) &&
         method === "GET"
       ) {
+        if (scenario.oauthCatalog === "discovery-agent") {
+          const githubInstallations = [
+            {
+              githubAppClientId: "ccr_00000000-0000-4000-8000-000000000008",
+              clientName: "Release automation",
+              githubInstallationId: "67890",
+              accountLogin: "acme",
+            },
+          ];
+          const choices = url.searchParams.has("githubInstallationId")
+            ? [
+                {
+                  repositoryRef: "7101",
+                  displayName: "Website",
+                  allowedProfiles: ["github-repository"],
+                  githubSelection: {
+                    repository: "acme/site",
+                    access: "write",
+                    review: "a".repeat(64),
+                  },
+                },
+                {
+                  repositoryRef: "7102",
+                  displayName: "acme/docs",
+                  allowedProfiles: ["github-repository"],
+                  githubSelection: {
+                    repository: "acme/docs",
+                    access: "write",
+                    apiLimits: { pull_requests: "write" },
+                    review: "b".repeat(64),
+                  },
+                },
+              ]
+            : [];
+          return response(choices, 200, undefined, { githubInstallations });
+        }
         const options = scenario.repositoryOptions ?? [
           {
             repositoryRef: "application",
@@ -832,37 +882,6 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
             );
           }
           const input = Object(body) as Record<string, unknown>;
-          if (
-            input.type === "openai" &&
-            scenario.credentialSourceTypes?.some(({ type }) => type === input.type)
-          ) {
-            const refs = Object(input.secrets) as Record<string, unknown>;
-            const key = Object(refs.api_key) as Partial<SecretReference>;
-            const secret = typeof key.id === "string" ? secrets.get(key.id) : undefined;
-            if (
-              typeof input.name !== "string" ||
-              "secret" in input ||
-              key.kind !== "secret" ||
-              key.namespaceId !== namespaceId ||
-              !secret
-            ) {
-              return error(400, "INVALID_REQUEST", "Choose a model Secret in this Namespace.");
-            }
-            const id = nextId("cs");
-            const saved: StoredCredentialSource = {
-              id,
-              namespaceId,
-              name: input.name,
-              type: input.type,
-              ownerCapability: "credential_gateway",
-              config: {},
-              secrets: { api_key: secret.ref },
-              state: "ready",
-              ref: { kind: "credential_source", namespaceId, id },
-            };
-            credentialSources.set(id, saved);
-            return response(saved, 201);
-          }
           const material = input.secret;
           if (
             input.type !== "static" ||
@@ -1640,7 +1659,6 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
             consumers: structuredClone(
               scenario.secretConsumers ?? {
                 agents: [],
-                configurations: [],
                 credentialSources: [],
                 provisioningRequests: [],
                 unreadable: 0,
@@ -1661,12 +1679,9 @@ export function installFixture(scenario: FixtureScenario, evidence: FixtureEvide
             consumers &&
             (consumers.unreadable ||
               consumers.truncated ||
-              [
-                consumers.agents,
-                consumers.configurations,
-                consumers.credentialSources,
-                consumers.provisioningRequests,
-              ].some((ids) => ids.length))
+              [consumers.agents, consumers.credentialSources, consumers.provisioningRequests].some(
+                (ids) => ids.length,
+              ))
           ) {
             return response(undefined, 409, "RESOURCE_CONFLICT");
           }

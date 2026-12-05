@@ -57,9 +57,6 @@ export const COMPUTE_REPOSITORY_UNSUPPORTED =
 // approves: deploy, the approval scope read and the provisioning worker answer 409, not 400.
 export const SAVED_REPOSITORY_SELECTION_NOT_APPROVED =
   "The saved repository selections are no longer approved for this Namespace: repository policy changed after they were saved. Choose approved ones from the repository options, or ask an Installation administrator to approve them again.";
-// Protected deploy admission (packages/occ/src/errors.ts CredentialProxyAdmissionError).
-export const CREDENTIAL_PROXY_INSTALLATION_ACCESS =
-  "Installation-wide repository access (profile github-installation) needs a Credential Proxy, and this Installation selects none. Choose another repository profile, or ask an Installation administrator to select drivers.credential_proxy.";
 // Deploy of several protected sources on a Credential Proxy without policy reduction (409).
 export const CREDENTIAL_PROXY_ONE_SOURCE =
   "The selected Credential Proxy cannot verify a reduced policy, so a protected revision can use only one credential source. Remove the others, or ask an Installation administrator to select a Proxy release with policy reduction.";
@@ -154,8 +151,8 @@ export const VERSION_READ_DENIED =
 // The API reports the startup failure before the Console tailors recovery to the caller's grants.
 export const MODEL_CREDENTIAL_REJECTED_RECORDED =
   "Model authentication failed during startup. Check credential delivery and access to the selected model. If needed, update or replace the Agent's model credential. Then deploy a new version.";
-// The API has no route to Slack (SlackRouteNotConfiguredError, apps/controller/src/drivers/channel/
-// slack.ts). A member reads who to ask, not Helm keys; the guide lists them (findings D750, D753).
+// The API has no route to the provider (requireRoute, apps/controller/src/drivers/channel/
+// transport.ts). A member reads who to ask, not Helm keys; the guide lists them (findings D750, D753).
 export const SLACK_ROUTE_NOT_CONFIGURED =
   "Managed channel egress is not configured for OCC provider requests. Ask an Installation administrator to enable the channel egress fleet.";
 // Agent-side save controls, from the caller's permission answer (findings 2441, 2459).
@@ -188,10 +185,10 @@ export const CODEX_PLACEMENT_REFUSAL = `${DEDICATED_PLACEMENT_REQUIREMENT} Codex
 // worker records it as the permanent failure reason.
 export const DEDICATED_STORAGE_ROUTING_REQUIRED =
   "Dedicated Harness storage requires gateway routing and node enrollment.";
-// Kubernetes Compute's harness rules: embedded OpenClaw takes only API key authentication, and
+// Kubernetes Compute's harness rules: embedded OpenClaw takes a Secret or static Source, and
 // Dedicated Codex takes its model credential only from the Harness authentication binding.
 export const EMBEDDED_API_KEY_REQUIRED =
-  "Agent setting harnessAuth.method must be api_key for embedded OpenClaw on Kubernetes Compute: change harnessAuth or executionMode.";
+  "Agent setting harnessAuth.method must be api_key or credential_source for embedded OpenClaw on Kubernetes Compute: change harnessAuth or executionMode.";
 export const codexApiKeyRefusal = (setting) =>
   `Configuration setting ${setting} must be unset: Dedicated Codex receives model credentials from the Agent's Harness authentication binding.`;
 // Kubernetes Agent save and deploy admission refuse a plugin setting that turns off file-transfer
@@ -355,9 +352,8 @@ export const READ_OUTAGE_REASON =
   "The service did not answer. Try again; if it continues, ask an operator to check the API.";
 export const OVERVIEW_REFRESH_FAILED =
   "Current version and version history could not be refreshed.";
-// A workspace file read or write that the gateway did not answer.
-export const WORKSPACE_UNREACHABLE =
-  "Workspace files could not be reached: the Agent's gateway did not answer. Check that the Agent is running, then reload this file. If it continues, ask an operator to check the gateway.";
+// A Workspace file read that failed without a more specific explanation.
+export const WORKSPACE_READ_FAILED = "This file could not be read.";
 // A workspace file request that never reached the API (a fetch that failed in the browser).
 export const WORKSPACE_API_UNREACHABLE =
   "The request did not reach the API. Check your connection, then reload this file.";
@@ -449,14 +445,19 @@ const CHANNEL_BINDING_PLACES =
 export const CHANNEL_BINDING_CONSOLE_REMEDY =
   "Select a Credential Source for each missing Slack binding below, then save Configuration.";
 export const CHANNEL_BINDING_CREDENTIALS_REMEDY = `To fix it, ${CHANNEL_BINDING_PLACES}`;
-// The Slack card of an Embedded Agent, on Create Agent and the Agent page's Channels tab.
+// Each channel card of an Embedded Agent, on Create Agent and the Agent page's Channels tab.
 export const CHANNELS_NEED_DEDICATED =
   "Channels require Dedicated execution. Embedded Agents can only keep channels disabled.";
 // Kubernetes Compute's Configuration rule for an uninstalled channel provider, at
 // Configuration and Preset save and at deployment (apps/controller/src/drivers/compute/kubernetes/
-// configuration-rules.ts). `setting` is channels.<name>.
-export const unsupportedChannelRefusal = (setting) =>
-  `Configuration setting ${setting} is not a supported channel: use slack, or set its enabled to false.`;
+// configuration-rules.ts). `setting` is channels.<name>; `installed` lists the installed Channel
+// Driver providers, in installation order.
+export const unsupportedChannelRefusal = (setting, installed = ["slack"]) =>
+  `Configuration setting ${setting} is not a supported channel: use ${installed.join(" or ")}, or set its enabled to false.`;
+// Kubernetes Compute's Configuration rule for channel proxy environment, at Configuration and
+// Preset save and at deployment (same module). `setting` is env.<NAME> or env.vars.<NAME>.
+export const channelProxyEnvironmentRefusal = (setting) =>
+  `Configuration setting ${setting} must not be set: Kubernetes Compute owns channel proxy transport and guarded-fetch trust.`;
 // The Slack card's setup step, shown until both token Sources are bound (finding 2438), and never
 // on an Embedded Agent, which cannot have channels (finding D708).
 export const SLACK_SETUP_HINT =

@@ -25,6 +25,16 @@ interface AppliedPatch {
 type RuntimeAsset =
   { path: string; link: string } | { path: string; size: number; mode: number; sha256: string };
 
+// deploy/runtime/Dockerfile owns the list of OpenClaw plugins that the runtime builds and ships
+// (ARG OPENCLAW_PLUGINS); packaging reads the same build argument.
+function selectedPlugins(): string[] {
+  const plugins = process.env.OPENCLAW_PLUGINS?.split(",").filter(Boolean) ?? [];
+  if (plugins.length === 0) {
+    throw new Error("Runtime packaging requires OPENCLAW_PLUGINS");
+  }
+  return plugins;
+}
+
 // Every OpenClaw patch deploy/runtime/Dockerfile applies, in order, as provenance records it under
 // `patches` (finding 2290). runtime-assets.test.ts checks this list against the Dockerfile.
 // `field` keeps the per-patch provenance names that existed before `patches`.
@@ -43,10 +53,6 @@ const appliedPatches: readonly AppliedPatch[] = [
     sha256: "c688852ebcf1941452bfcb43ea07b307c4b9e464da444c3d02f4777523eff602",
   },
   {
-    file: "openclaw-google-worker-placeholder.patch",
-    sha256: "cfd027b90c833f0a0266c94e01dc9387143a265c711868d168fb01864468bb38",
-  },
-  {
     file: "openclaw-node-setup-renewal.patch",
     sha256: "f74c60e4fb562e5528fad7fed32a77d26639dbfed4ab97f5d115bc0a822764b1",
   },
@@ -57,6 +63,18 @@ const appliedPatches: readonly AppliedPatch[] = [
   {
     file: "openclaw-http-chat-input.patch",
     sha256: "5a90575bfe5c44b76dab5c68d2ab21f219c2e66dc2b3d3d7660da2f70b1b2087",
+  },
+  {
+    file: "openclaw-worker-model-observations.patch",
+    sha256: "478c10a8145f8877fb00e64b549566463c832ee65dce0f709c3c0d6824763f4a",
+  },
+  {
+    file: "openclaw-approval-reviewer-attribution.patch",
+    sha256: "3d171021444609867a280d44d53047e31e7a043e1db18ca65519d6146866485d",
+  },
+  {
+    file: "openclaw-tool-attempt-observations.patch",
+    sha256: "b135466e8a21996644ddcdedc6337628886f4cc3d34db4ec75d93ec00f077a27",
   },
 ];
 const runtimePaths = new Set([
@@ -245,6 +263,7 @@ async function writeRuntimeInventory(
 }
 
 async function writeDependencyInputs(root: string, output: string): Promise<void> {
+  const plugins = selectedPlugins();
   await mkdir(output, { recursive: true });
   for (const name of await readdir(root)) {
     if (
@@ -260,7 +279,7 @@ async function writeDependencyInputs(root: string, output: string): Promise<void
     [
       join(root, "scripts/lib/docker-plugin-selection.mjs"),
       join(root, "extensions"),
-      "codex,slack",
+      plugins.join(","),
       "--required-bundled",
       join(root, "package.json"),
     ],
@@ -372,6 +391,7 @@ async function pruneUnusedDependencies(root: string): Promise<void> {
 }
 
 async function packageRuntime(root: string, output: string, manifestPath: string): Promise<void> {
+  const plugins = selectedPlugins();
   const source = await readOpenclawSource(manifestPath);
   if (process.env.GIT_COMMIT !== source.commit) {
     throw new Error("GIT_COMMIT must match the OpenClaw source manifest");
@@ -426,7 +446,7 @@ async function packageRuntime(root: string, output: string, manifestPath: string
         packageManager,
         platform: process.platform,
         architecture: process.arch,
-        plugins: ["codex", "slack"],
+        plugins,
       },
       null,
       2,
