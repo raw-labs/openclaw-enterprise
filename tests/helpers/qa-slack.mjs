@@ -4,8 +4,9 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { installedQaGatewayRouting } from "./qa-installation.mjs";
 import { waitFor } from "./qa-wait.ts";
-import { protectedText, grantQaSecret } from "./qa-secrets.ts";
+import { protectedText, grantQaSource } from "./qa-secrets.ts";
 import { slackApi } from "./slack-web-api.ts";
 import {
   allMessages,
@@ -17,22 +18,33 @@ import { createControlledChannelProxy } from "./channel-upstream-proxy.ts";
 import { parseGatewayObservation } from "./normal-agent-observation-receipts.ts";
 import { sessionEvidenceScript } from "./normal-agent-gateway-evidence.ts";
 
-export async function prepareQaSlack(f, proxy) {
+/** Install managed channel egress once; a given proxy must be one of its upstream endpoints. */
+export async function prepareQaChannelEgress(f, proxy) {
   assert.equal(
     f.controlPlane,
     "kubernetes",
     "live channel egress proof requires the Helm-installed Kubernetes control plane",
   );
   const configuration = f.configuration.drivers.compute.configuration;
+  const installed = configuration.runtime.channelEgress;
+  if (
+    installed !== undefined &&
+    (proxy === undefined ||
+      (installed.upstreamProxies ?? []).some((endpoint) => endpoint.url === proxy.url))
+  ) {
+    return;
+  }
   const path = join(f.stateDirectory, "helm-values.json");
   const values = JSON.parse(await readFile(path, "utf8"));
   const { channelEgress } = await installManagedChannelEgressFixture({
-    upstreamProxies: [{ url: proxy.url, addresses: [`${proxy.address}/32`] }],
+    ...(proxy === undefined
+      ? {}
+      : { upstreamProxies: [{ url: proxy.url, addresses: [`${proxy.address}/32`] }] }),
     namespace: f.state.platformNamespace,
     controllerImage: values.images.controller,
     workspaceGateway: {
       apiPodLabels: { "app.kubernetes.io/instance": "openclaw-enterprise" },
-      routing: configuration.gatewayRouting,
+      routing: await installedQaGatewayRouting(f),
     },
     controller: { account: "openclaw-enterprise-worker", apiAccount: "openclaw-enterprise-api" },
     resource: async (kind, name, namespace) =>
@@ -42,6 +54,7 @@ export async function prepareQaSlack(f, proxy) {
       f.kubectl("apply", "-f", await f.write("channel-egress-resources.json", manifest)),
   });
   configuration.runtime.channelEgress = channelEgress;
+  f.configuration.drivers.token_service = { id: "occ", configuration: {} };
   values.channelEgress = { ...channelEgress, enabled: true };
   await writeFile(path, JSON.stringify(values), { mode: 0o600 });
   await f.saveInstallation(f.configuration);
@@ -74,7 +87,7 @@ export async function verifyQaSlack(f, agent) {
     senderIdentity,
   });
   const proxy = await createControlledChannelProxy(f.resources, { cluster: f.state.cluster });
-  await prepareQaSlack(f, proxy);
+  await prepareQaChannelEgress(f, proxy);
   const base = `/namespaces/${agent.namespaceId}`;
   const configuration = await f.api("GET", `${base}/configurations/${agent.configurationId}`);
   const bindings = { ...configuration.secretBindings };
@@ -82,13 +95,20 @@ export async function verifyQaSlack(f, agent) {
     ["SLACK_APP_TOKEN", slack.appToken],
     ["SLACK_BOT_TOKEN", slack.botToken],
   ]) {
-    const secret = await f.api("POST", `${base}/secrets`, {
+    const source = await f.api("POST", `${base}/credential-sources`, {
       name: `${agent.name}-${name.toLowerCase()}`,
-      value,
+      type: "static",
+      secret: value,
     });
-    await grantQaSecret(f, agent, secret.id, `${agent.name}-${name.toLowerCase()}`);
+    await grantQaSource(
+      f,
+      agent.namespaceId,
+      agent.servicePrincipalId,
+      source.id,
+      `${agent.name}-${name.toLowerCase()}`,
+    );
     bindings[name] = {
-      source: { kind: "secret", namespaceId: agent.namespaceId, id: secret.id },
+      source: source.ref,
       delivery: { type: "env" },
     };
   }
@@ -117,13 +137,20 @@ export async function verifyQaSlack(f, agent) {
     values,
     secretBindings: bindings,
   });
-  const proxySecret = await f.api("POST", `${base}/secrets`, {
+  const proxySource = await f.api("POST", `${base}/credential-sources`, {
     name: `${agent.name} Gateway proxy credential`,
-    value: proxy.authorization,
+    type: "static",
+    secret: proxy.authorization,
   });
-  await grantQaSecret(f, agent, proxySecret.id, `${agent.name}-gateway-proxy`);
+  await grantQaSource(
+    f,
+    agent.namespaceId,
+    agent.servicePrincipalId,
+    proxySource.id,
+    `${agent.name}-gateway-proxy`,
+  );
   await f.api("PATCH", `${base}/agents/${agent.id}`, {
-    networkProxy: { url: proxy.url, credentialSecretId: proxySecret.id },
+    networkProxy: { url: proxy.url, credentialSourceId: proxySource.id },
   });
   await f.deployAndWait(agent);
   const gateway = await f.pod(agent, "gateway");
@@ -142,7 +169,7 @@ export async function verifyQaSlack(f, agent) {
   await f.record("Codex-channel-upstream-proxy", {
     agentId: agent.id,
     revisionId: agent.revision.id,
-    credentialSecretId: proxySecret.id,
+    credentialSourceId: proxySource.id,
     authorities: [...new Set(proxy.observations.map((item) => item.authority))],
     authenticatedConnections: proxy.observations.filter((item) => item.connected).length,
   });
