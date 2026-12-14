@@ -34,7 +34,8 @@ import {
   type TokenServiceDriver,
 } from "@openclaw-enterprise/contracts";
 import { immutableCopy } from "@openclaw-enterprise/utils";
-import { resolveConfiguredHarnessId, type ModelPolicyAgent } from "./configured-harness.ts";
+import type { ModelPolicyAgent } from "./configured-harness.ts";
+import { readOpenClawSettings } from "./openclaw-settings.ts";
 import type { ControllerAuthority } from "./controller-authority.ts";
 import type { ControllerTransactions } from "./controller-transactions.ts";
 import {
@@ -993,13 +994,11 @@ export function createPluginDiscovery(dependencies: PluginDiscoveryDependencies)
           );
         }
         const { agent, namespace } = current;
-        const harness = {
-          id: resolveConfiguredHarnessId(
-            configuration.values,
-            dependencies.modelPolicyAgent(agent.executionMode),
-          ),
-          mode: agent.executionMode,
-        };
+        const { harnessId } = readOpenClawSettings(
+          configuration.values,
+          dependencies.modelPolicyAgent(agent.executionMode),
+        );
+        const harness = { id: harnessId, mode: agent.executionMode };
         let driver = discoveryDriver(harness, catalog, agent);
         pluginOwner(driver, agent);
         // The capabilities response and a default list request must pick the same catalog.

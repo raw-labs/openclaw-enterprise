@@ -141,15 +141,14 @@ principal's access. OCC verifies that each Source is ready, static and owned by
 the selected TokenService. It checks Gateway delivery support and records the
 owner instance in the revision. This check reads no credential values.
 
-Next OCC reads the selected Configuration Driver's stored document. For the
-bundled Kubernetes Driver, that document is the `openclaw.json` ConfigMap entry.
-When the selected Sandbox Driver exposes `configureAgent`, OCC transforms a
-frozen copy before Configuration Driver validation and Harness selection. The
-stored reusable Configuration and its generation remain unchanged.
-[`admitGatewaySecurityDefaults`](../../../packages/occ/src/gateway-security-defaults.ts)
-then fills the [Gateway security defaults](../../reference/configuration.md#agent-references-and-immutable-versions)
-on the copy. It preserves explicit settings. OCE refuses an explicit OpenClaw
-sandbox mode other than `"off"` or a `tools.exec.host` of `"sandbox"` at save and
+OCC reads the stored Configuration (`openclaw.json` in a Kubernetes ConfigMap).
+`packages/occ/src/openclaw-settings.ts:readOpenClawSettings` identifies the Harness.
+OCC checks its approval and execution mode. The Sandbox Driver can apply `configureAgent`
+to a frozen copy. `prepareOpenClawSettings` fills missing [Gateway defaults](../../reference/configuration.md#agent-references-and-immutable-versions).
+It sets logging only when Compute does not manage it. The stored values and generation stay unchanged.
+After Configuration Driver validation, `requireConfiguredHarness` rejects a different Harness.
+
+OCE refuses an explicit OpenClaw sandbox mode other than `"off"` or a `tools.exec.host` of `"sandbox"` at save and
 deployment because OCE provides the Agent's sandbox. Compute then
 checks the Harness authentication binding (Kubernetes Compute also runs the shared
 `requireOpenClawRoster`, the dedicated OpenClaw and Codex `main` Agent rules, and
@@ -170,13 +169,12 @@ earlier rendering, until the Agent is deployed again. Every Compute Driver refus
 a Codex approval policy outside `never`, `on-request` and `on-failure` this way;
 Kubernetes also refuses a `gateway.auth.password` other than the
 `OPENCLAW_GATEWAY_PASSWORD` reference. The selected PluginDriver's
-optional `validateAgentConfiguration` then checks plugin selections against the
-admitted values. OCC then applies
+optional `validateAgentConfiguration` checks plugins against those same values.
+Only then does `forRevision` apply
 [`withAgentIdentityName`](../../../packages/occ/src/openclaw-roster.ts), which
 sets the Agent name as the sole roster entry's `identity.name` unless the
 Configuration names it ([rules](../../reference/agents/deployment.md#versions-and-deployment)).
-No check above reads that setting. OCC freezes
-the result, including any remaining inline unresolved SecretRefs, into
+OCC freezes the result, including unresolved inline SecretRefs, in
 `AgentRevision.configuration`; separate `configurationId`, `configurationKind`,
 and `configurationGeneration` fields pin the selected Configuration metadata.
 The Agent revision also pins the selected OpenClaw or Codex Harness descriptor,

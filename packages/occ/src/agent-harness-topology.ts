@@ -1,5 +1,4 @@
 import {
-  admitLoggingConfiguration,
   type ComputeDriver,
   type Configuration,
   type HarnessAuthBinding,
@@ -14,13 +13,7 @@ import {
   type RevisionHarnessDescriptor,
   type SandboxDriver,
 } from "@openclaw-enterprise/contracts";
-import { asRecord } from "@openclaw-enterprise/utils";
-import {
-  codexRunsPrimaryModel,
-  requireFallbackProviders,
-  resolveConfiguredHarnessId,
-  type ModelPolicyAgent,
-} from "./configured-harness.ts";
+import { codexRunsPrimaryModel, type ModelPolicyAgent } from "./configured-harness.ts";
 import {
   ComputeGatewaySettingError,
   ComputeProvisioningRefusedError,
@@ -33,12 +26,8 @@ import {
   ResourceStateConflictError,
   SandboxRepositoryRecipientUnverifiedError,
 } from "./errors.ts";
-import { withAgentIdentityName } from "./openclaw-roster.ts";
-import { admitGatewaySecurityDefaults } from "./gateway-security-defaults.ts";
-import {
-  freezeConfigurationValues,
-  refuseStoredConfigurationSettings,
-} from "./configuration-settings.ts";
+import { freezeConfigurationValues } from "./configuration-settings.ts";
+import { prepareOpenClawSettings, settingsForAgentSave } from "./openclaw-settings.ts";
 import {
   provisionsDedicatedOpenClaw,
   type NativeWorkerSupportSource,
@@ -128,14 +117,6 @@ export function resolveAgentHarness(
     );
   }
   return approvedHarness;
-}
-
-// Whether the Configuration selects a model for the default or any roster entry.
-export function selectsModel(values: Readonly<OpenClawConfigurationDocument>): boolean {
-  const agents = asRecord(values.agents);
-  return [asRecord(agents?.defaults), ...Object.values(asRecord(agents?.entries) ?? {})].some(
-    (entry) => asRecord(entry)?.model !== undefined,
-  );
 }
 
 // A Driver names unsupported Configuration content the caller owns; keep that message. Other
@@ -321,18 +302,13 @@ export function createModelPolicyAgent(
   };
 }
 
-// Validate the effective settings before adding the default display name
-// so refusals refer to the roster the Configuration owner supplied.
 export function agentRuntimeConfiguration(
   values: Readonly<OpenClawConfigurationDocument>,
   harness: RevisionHarnessDescriptor,
   compute: ComputeDriver,
   sandbox: SandboxDriver | undefined,
   loggingLevel: LoggingLevel,
-): {
-  readonly values: Readonly<OpenClawConfigurationDocument>;
-  forRevision(name: string): Readonly<OpenClawConfigurationDocument>;
-} {
+) {
   if (harness.id === "openclaw") {
     requireSandboxOpenClawMode(sandbox, harness.mode);
   }
@@ -342,16 +318,10 @@ export function agentRuntimeConfiguration(
           sandbox.configureAgent(freezeConfigurationValues(values), harness),
         )
       : values;
-  const securedConfiguration = admitGatewaySecurityDefaults(sandboxConfiguration);
-  const effective = freezeConfigurationValues(
-    compute.runtimeLogging === "driver"
-      ? securedConfiguration
-      : admitLoggingConfiguration(securedConfiguration, loggingLevel),
+  return prepareOpenClawSettings(
+    sandboxConfiguration,
+    compute.runtimeLogging === "driver" ? undefined : loggingLevel,
   );
-  return {
-    values: effective,
-    forRevision: (name) => freezeConfigurationValues(withAgentIdentityName(effective, name)),
-  };
 }
 
 export function createSavedAgentTopologyValidator(dependencies: AgentHarnessTopologyDependencies) {
@@ -399,22 +369,12 @@ export function createSavedAgentTopologyValidator(dependencies: AgentHarnessTopo
       return;
     }
     const configuration = await readConfiguration();
-    // Apply deployment's rules when a draft uses a stored Configuration.
-    refuseStoredConfigurationSettings(configuration.values);
-    let configuredHarnessId: string;
-    try {
-      configuredHarnessId = resolveConfiguredHarnessId(configuration.values);
-    } catch (error) {
-      // Deployment reports an unsupported Harness. Save still rejects fallbacks
-      // on another provider by name.
-      if (error instanceof ConfigurationHarnessError) {
-        requireFallbackProviders(configuration.values);
-        return;
-      }
-      throw error;
+    const settings = settingsForAgentSave(configuration.values);
+    if (settings === undefined) {
+      return;
     }
-    const approved = resolveAgentHarness(resolveHarness, configuredHarnessId, agent.executionMode);
-    if (approved?.id !== configuredHarnessId) {
+    const approved = resolveAgentHarness(resolveHarness, settings.harnessId, agent.executionMode);
+    if (approved?.id !== settings.harnessId) {
       return;
     }
     const harness = Object.freeze({ ...approved, mode: agent.executionMode });
@@ -427,7 +387,7 @@ export function createSavedAgentTopologyValidator(dependencies: AgentHarnessTopo
       );
     }
     const { values } = agentRuntimeConfiguration(
-      configuration.values,
+      settings.values,
       harness,
       compute,
       sandbox,
@@ -441,7 +401,7 @@ export function createSavedAgentTopologyValidator(dependencies: AgentHarnessTopo
         : auth;
     if (
       (check?.method === "runtime" || check?.method === "planned") &&
-      selectsModel(configuration.values) &&
+      settings.hasModel &&
       compute.validateHarnessAuth !== undefined
     ) {
       validateAgentHarnessAuth(compute, harness, check, values, null);
