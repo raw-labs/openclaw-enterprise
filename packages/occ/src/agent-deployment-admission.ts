@@ -588,19 +588,19 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
       source && (await resolveModelCredentialAuthority(state, source)),
       subject,
     );
-    validateAgentHarnessAuth(
-      compute,
+    const prepared = agentRuntimeConfiguration(
+      values,
       revisionHarness,
-      auth,
-      agentRuntimeConfiguration(
-        values,
-        revisionHarness,
-        compute,
-        sandbox,
-        dependencies.loggingLevel,
-      ).values,
-      secretBindings,
+      compute,
+      sandbox,
+      dependencies.loggingLevel,
     );
+    // Provisioning also checks the plan without Compute settings. A Sandbox can
+    // return different values once the Harness has its resolved configuration.
+    if (sandbox?.configureAgent !== undefined) {
+      requireConfiguredHarness(prepared.values, harness.id);
+    }
+    validateAgentHarnessAuth(compute, revisionHarness, auth, prepared.values, secretBindings);
     if (stagedModel) {
       admitCredentialPolicy(
         stagedModel,
