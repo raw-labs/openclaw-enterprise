@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "repository": "raw-labs/openclaw-enterprise",
+  "integrationBranch": "codex/raw-integration-next",
+  "upstream": {
+    "repository": "openclaw/openclaw-enterprise",
+    "commit": "152d053f1a2d24a26969a2eae82c2d0ddfdbf0af"
+  },
+  "batch": {
+    "startingIntegration": "152d053f1a2d24a26969a2eae82c2d0ddfdbf0af",
+    "plannedInputs": [
+      {
+        "input": "12a6735310fa812ba29cffcb3b8d62e9dc73e608",
+        "pullRequest": 39,
+        "operation": "Start directly at the fork head of #39, shared with openclaw/openclaw-enterprise#7771."
+      }
+    ],
+    "steps": [
+      {
+        "input": "12a6735310fa812ba29cffcb3b8d62e9dc73e608",
+        "pullRequest": 39,
+        "operation": "Start directly at the fork head of #39, shared with openclaw/openclaw-enterprise#7771.",
+        "commit": "12a6735310fa812ba29cffcb3b8d62e9dc73e608"
+      }
+    ],
+    "preservedMigrationPrefix": {
+      "commit": "152d053f1a2d24a26969a2eae82c2d0ddfdbf0af",
+      "entryCount": 144
+    }
+  },
+  "features": [
+    {
+      "author": "miguelbranco80",
+      "baseRef": "review/upstream-main-31fc7480fd",
+      "commit": "12a6735310fa812ba29cffcb3b8d62e9dc73e608",
+      "comparisonBase": "31fc7480fd7f7a6d378938f41959ef417135a58e",
+      "draft": true,
+      "forkState": "open",
+      "headRef": "codex/teams-envoy",
+      "headRepository": "raw-labs/openclaw-enterprise",
+      "number": 39,
+      "status": "included",
+      "title": "Impl: Microsoft Teams channels with managed Envoy egress"
+    }
+  ],
+  "excluded": [
+    {
+      "number": 40,
+      "reason": "Teams uses a dedicated Gateway."
+    },
+    {
+      "number": 41,
+      "reason": "The selected upstream revision includes per-provider Channel Drivers through upstream #7269."
+    }
+  ],
+  "compatibility": [],
+  "migrationMappings": [],
+  "integrationMigrations": [],
+  "qualification": {
+    "status": "Fresh-install candidate. Check GitHub Actions for results on the exact integration commit.",
+    "requiredChecks": [
+      "CI Required",
+      "CodeQL",
+      "Native controller and runtime smoke tests on AMD64 and ARM64",
+      "Disposable fresh installation"
+    ],
+    "precheck": {
+      "featureCommit": "12a6735310fa812ba29cffcb3b8d62e9dc73e608",
+      "upstreamMigrations": "The complete migrations directory matches the selected upstream commit."
+    },
+    "limits": [
+      "Start with an empty database. In-place upgrade from alpha.22 is unsupported.",
+      "Live Teams and Connections verification is a separate disposable trial."
+    ]
+  }
+}
