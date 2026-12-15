@@ -15,7 +15,7 @@ import {
   resolveConfiguredHarnessId,
   type ModelPolicyAgent,
 } from "./configured-harness.ts";
-import { ConfigurationHarnessError, ScopeViolationError } from "./errors.ts";
+import { ConfigurationHarnessError, SandboxHarnessConflictError } from "./errors.ts";
 import { admitGatewaySecurityDefaults } from "./gateway-security-defaults.ts";
 import { validateModelProviderSettings } from "./model-provider-settings.ts";
 import { requireDeployableRoster, withAgentIdentityName } from "./openclaw-roster.ts";
@@ -65,7 +65,7 @@ export function settingsForAgentSave(values: Values) {
 export function requireConfiguredHarness(values: Values, harnessId: string): OpenClawSettings {
   const settings = readOpenClawSettings(values);
   if (settings.harnessId !== harnessId) {
-    throw new ScopeViolationError("A Sandbox Driver cannot change the selected Harness runtime.");
+    throw new SandboxHarnessConflictError();
   }
   return settings;
 }
