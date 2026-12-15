@@ -97,11 +97,8 @@ import {
   type createAgentPluginValidation,
 } from "./agent-plugin-validation.ts";
 import { refuseUndeployableConfigurationValues } from "./configuration-settings.ts";
-import {
-  requireConfiguredHarness,
-  resolveConfiguredHarnessId,
-  type ModelPolicyAgent,
-} from "./configured-harness.ts";
+import type { ModelPolicyAgent } from "./configured-harness.ts";
+import { readOpenClawSettings, requireConfiguredHarness } from "./openclaw-settings.ts";
 import type { ControllerAuthority } from "./controller-authority.ts";
 import type { ControllerTransactions } from "./controller-transactions.ts";
 import type { ControllerWorkRecorder } from "./controller-work-recorder.ts";
@@ -1535,7 +1532,7 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
           true,
         );
       }
-      const configuredHarnessId = resolveConfiguredHarnessId(
+      const { harnessId: configuredHarnessId } = readOpenClawSettings(
         configuration.values,
         dependencies.modelPolicyAgent(lockedAgent.executionMode, resolveHarness),
       );
@@ -1689,7 +1686,10 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
       refuseUndeployableConfigurationValues(configuration.values);
       dependencies.validateComputeConfiguration(configuration.values);
       await configurationDriver.validate({ ...configuration, values: admittedConfiguration });
-      requireConfiguredHarness(admittedConfiguration, configuredHarnessId);
+      const effectiveSettings = requireConfiguredHarness(
+        admittedConfiguration,
+        configuredHarnessId,
+      );
       validateAgentHarnessAuth(
         compute,
         revisionHarness,
@@ -1736,7 +1736,7 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
           driver,
           lockedAgent.plugins,
           lockedAgent.pluginApprovers,
-          admittedConfiguration,
+          effectiveSettings,
           "deployment",
           releases,
         );

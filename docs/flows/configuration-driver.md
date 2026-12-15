@@ -1,23 +1,21 @@
 ---
 created: 2026-08-19
-updated: 2026-12-05
-last_updated_session: authoring-run/1f50850f-8048-4393-8600-3deb7a52a3b5
+updated: 2026-12-14
+last_updated_session: authoring-run/0d04e6a3-38ad-43e1-9c4c-20c032f21211
 ---
 
 # Configuration Driver and Agent Revision Flow
 
 ## Overview
 
-Authenticated API requests manage Namespace-owned native OpenClaw configuration documents through the selected Configuration Driver. The bundled Kubernetes implementation persists each
-document in a tenant-owned ConfigMap.
-Each Configuration requires immutable `kind: "agent"` and a server-managed
-generation; documents preserve unresolved inline SecretRefs without interpreting
-them. Agent deployment authorizes the Credential Source bindings, applies any
-selected Sandbox Driver transformation, and saves the validated values in the
-Agent revision. Identity, generation, and exact credential references are recorded separately. This flow stops when OCC persists that
-version and hands off workload reconciliation; the selected Compute Driver
-then owns the Agent gateway, while worker execution and secret resolution remain
-outside this flow's scope.
+The Configuration Driver stores native OpenClaw settings for each Namespace.
+Kubernetes stores them in a tenant ConfigMap. The server manages the generation
+and keeps `kind: "agent"` immutable. Inline SecretRefs stay unresolved.
+
+On deployment, OCC authorizes Source bindings and checks the Harness before
+and after the Sandbox transformation. OCC saves the effective settings, Configuration
+identity, generation and credential references in the Agent revision. Compute
+owns the Gateway after handoff. This flow ends before reconciliation and secret resolution.
 
 ## Entry Points
 
@@ -57,9 +55,11 @@ graph TD
   J --> K{"Agent deployment references Configuration?"}
   K -->|no| L["Return authorized Configuration response"]
   K -->|yes| M["Authorize and lock exact Configuration"]
-  M --> P["Authorize Source bindings and verify the owner"]
-  P --> Q["Apply optional Sandbox transform; validate configuration and Harness"]
-  Q --> N["Freeze admitted values, Configuration metadata, and Source references"]
+  M --> P["Approve Harness and authorize Source bindings"]
+  P --> T["Apply Sandbox settings and validate the result"]
+  T --> Q{"Same Harness?"}
+  Q -->|no| R["Refuse deployment"]
+  Q -->|yes| N["Freeze settings, Configuration metadata and Source references"]
   N --> O["Hand off saved version to reconciliation"]
 ```
 
@@ -156,6 +156,10 @@ traces storage and delivery. Secret Broker substitution remains unimplemented.
 
 `apps/controller/src/drivers/configuration/filesystem/index.ts:FilesystemConfigurationDriver.write`
 
+`packages/occ/src/openclaw-settings.ts:validateOpenClawDraft` checks provider settings,
+Configuration settings and the roster. A draft can omit a model. Deployment
+requires a compatible selection.
+
 Default Compose development uses the filesystem Driver. Each write exclusively
 creates a private temporary file under the exact Namespace directory. It sets the
 open file to `0600` before writing so umask cannot make a successful replacement
@@ -229,6 +233,7 @@ its optional integration is skipped.
 
 ## Changelog
 
+- 2026-12-14 23:07: Trace Harness selection and effective settings. (authoring-run/0d04e6a3-38ad-43e1-9c4c-20c032f21211 - 3cb1036b969f7941f689c6cd85cb015a743f1215)
 - 2026-12-05 05:42: Record the model Source owner in the revision trace. (authoring-run/1f50850f-8048-4393-8600-3deb7a52a3b5 - 4ee79c7f25f88d07c9a93c39a3d19b718457c843)
 - 2026-12-04 17:06: Trace exact Source checks for Configuration bindings. (authoring-run/9575b5ce-92c6-4aa2-abd6-de71eaefd16e - 39442ded1cc6aeb0495730da99d50700e0c527f4)
 

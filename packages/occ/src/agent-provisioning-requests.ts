@@ -61,11 +61,8 @@ import {
 } from "./agent-provisioning.ts";
 import type { AgentProvisioningRecord } from "./ports/agent-provisioning.ts";
 import type { createAgentDeploymentAdmission } from "./agent-deployment-admission.ts";
-import {
-  requireConfiguredHarness,
-  resolveConfiguredHarnessId,
-  type ModelPolicyAgent,
-} from "./configured-harness.ts";
+import type { ModelPolicyAgent } from "./configured-harness.ts";
+import { readOpenClawSettings, requireConfiguredHarness } from "./openclaw-settings.ts";
 import type { ControllerAuthority } from "./controller-authority.ts";
 import type { ControllerTransactions } from "./controller-transactions.ts";
 import { workMatchesRevision, type ControllerWork } from "./controller-work.ts";
@@ -164,6 +161,14 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
     repository,
     resourceValues,
   } = dependencies;
+
+  function provisioningHarness(
+    values: Readonly<OpenClawConfigurationDocument>,
+    mode: HarnessExecutionMode,
+  ) {
+    const { harnessId } = readOpenClawSettings(values, dependencies.modelPolicyAgent(mode));
+    return { id: harnessId, mode, version: "provisioning" };
+  }
 
   async function provisionAgent(
     principalId: string,
@@ -311,14 +316,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
       // text) with its generic binding refusal (finding 2506). Admission repeats them below.
       await validateContent(configurationInput);
       dependencies.channels.assertEnabledChannelsInstalled(configurationInput.values);
-      const harness = {
-        id: resolveConfiguredHarnessId(
-          configurationInput.values,
-          dependencies.modelPolicyAgent(executionMode),
-        ),
-        version: "provisioning",
-        mode: executionMode,
-      };
+      const harness = provisioningHarness(configurationInput.values, executionMode);
       requireCredentialDelivery(
         dependencies.credentialPolicy,
         sandboxPolicy.sandboxDriver(),
@@ -440,50 +438,26 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
       await validateContent(configurationInput);
       const repositoryAccess = repository.repositorySettings(namespace.id, input.repositoryAccess);
       validateRepositoryDeliveryProfiles(repositoryAccessSelections(repositoryAccess));
-      // Refuse repository bindings the topology cannot deliver, with Agent create's 409, before
-      // queueing work the worker's admission would refuse (finding 1145). Unlike Agent save, a
-      // Compute Driver without repository support is refused here too: deployment would be.
-      // authorizeProvisioningRecord repeats this check for the stored record, after the Harness
-      // authentication check; this copy also runs where no durable record can be stored.
-      if (repositoryAccess?.repositories.length) {
-        validateRepositoryTopology(
-          compute,
-          {
-            id: resolveConfiguredHarnessId(
-              configurationInput.values,
-              dependencies.modelPolicyAgent(executionMode),
-            ),
-            version: "provisioning",
-            mode: executionMode,
-          },
-          sandboxPolicy.sandboxDriver()?.id,
-        );
-      }
-      // Plugins the Plugin Driver cannot run in this Harness, as Agent save refuses them;
-      // authorizeProvisioningRecord repeats this check for the stored record.
-      if (driver) {
-        pluginValidation.validatePluginPlacement(driver, plugins, {
-          id: resolveConfiguredHarnessId(
+      // Refuse unsupported repository bindings before queueing (finding 1145). Resolve
+      // placement under the Namespace lock for both repository and plugin checks.
+      // authorizeProvisioningRecord checks the stored plan again on replay.
+      const hasRepositories = (repositoryAccess?.repositories.length ?? 0) > 0;
+      if (hasRepositories || driver) {
+        const harness = provisioningHarness(configurationInput.values, executionMode);
+        const placement = Object.freeze({ id: harness.id, mode: harness.mode });
+        if (hasRepositories) {
+          validateRepositoryTopology(compute, harness, sandboxPolicy.sandboxDriver()?.id);
+        }
+        if (driver) {
+          pluginValidation.validatePluginPlacement(driver, plugins, placement);
+        }
+        if (hasRepositories) {
+          validateRepositoryBrokerNetworkProxy(
+            placement,
             configurationInput.values,
-            dependencies.modelPolicyAgent(executionMode),
-          ),
-          mode: executionMode,
-        });
-      }
-      // A Codex network proxy that blocks the repository credential broker, as Agent save refuses
-      // it; authorizeProvisioningRecord repeats this check for the stored record.
-      if (repositoryAccess?.repositories.length) {
-        validateRepositoryBrokerNetworkProxy(
-          {
-            id: resolveConfiguredHarnessId(
-              configurationInput.values,
-              dependencies.modelPolicyAgent(executionMode),
-            ),
-            mode: executionMode,
-          },
-          configurationInput.values,
-          sandboxPolicy.sandboxDriver(),
-        );
+            sandboxPolicy.sandboxDriver(),
+          );
+        }
       }
       // The worker's Agent create refuses a taken name; refuse it here instead of accepting work
       // that can only fail (finding 2420). Under the Namespace lock that Agent create also takes.
@@ -840,14 +814,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
     if (record.agentId !== undefined && agent === undefined) {
       throw new ScopeViolationError("The provisioning Agent is unavailable.");
     }
-    const harness = {
-      id: resolveConfiguredHarnessId(
-        plan.configuration.values,
-        dependencies.modelPolicyAgent(plan.executionMode),
-      ),
-      version: "provisioning",
-      mode: plan.executionMode,
-    };
+    const harness = provisioningHarness(plan.configuration.values, plan.executionMode);
     if (agent !== undefined) {
       await authority.authorizeAgentPrincipal(principalId, agent, "operate", {
         kind: "credential_source",

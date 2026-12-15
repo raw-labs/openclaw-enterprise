@@ -16,7 +16,7 @@ import {
   type PluginDriverIdentity,
   type RevisionHarnessDescriptor,
 } from "@openclaw-enterprise/contracts";
-import { resolveConfiguredHarnessId } from "./configured-harness.ts";
+import { readOpenClawSettings, type OpenClawSettings } from "./openclaw-settings.ts";
 import {
   ConfigurationHarnessError,
   PluginPolicyValidationError,
@@ -70,7 +70,7 @@ export function validatePluginSettings(
   driver: PluginDriver,
   plugins: PluginDesiredState | undefined,
   approvers: PluginApprovers | undefined,
-  values: Readonly<OpenClawConfigurationDocument>,
+  settings: OpenClawSettings,
   source: "request" | "stored" | "deployment",
   releases?: PluginReleaseMap,
 ): void {
@@ -80,7 +80,7 @@ export function validatePluginSettings(
       approvers,
       releases,
       source === "deployment" ? "deployment" : "draft",
-      resolveConfiguredHarnessId(values),
+      settings.harnessId,
     );
   } catch (error) {
     if (source !== "request" && error instanceof PluginPolicyValidationError) {
@@ -90,7 +90,7 @@ export function validatePluginSettings(
   }
   if (plugins && Object.keys(plugins).length > 0) {
     try {
-      driver.validateAgentConfiguration?.(plugins, values);
+      driver.validateAgentConfiguration?.(plugins, settings.values);
     } catch (error) {
       if (error instanceof ConfigurationHarnessError) {
         throw error;
@@ -174,8 +174,8 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
     if (!hasSelections && !approvers?.length) {
       return { driver: undefined, releases: undefined };
     }
-    const values = await readValues();
-    const driver = dependencies.pluginDriver(resolveConfiguredHarnessId(values), plugins ?? {});
+    const settings = readOpenClawSettings(await readValues());
+    const driver = dependencies.pluginDriver(settings.harnessId, plugins ?? {});
     if (hasSelections) {
       pluginOwner(driver, previous);
     }
@@ -186,7 +186,7 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
       driver,
       plugins,
     );
-    validatePluginSettings(driver, plugins, approvers, values, source, releases);
+    validatePluginSettings(driver, plugins, approvers, settings, source, releases);
     return { driver, releases };
   }
 
