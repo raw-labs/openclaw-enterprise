@@ -6,17 +6,16 @@ import {
   type ComputeDriver,
   pluginRuntimeHarnessRequirement,
   type ConnectionTemplateVersion,
-  type StoredCredentialSource,
+  type CredentialSource,
   type HarnessAuthBinding,
   type PluginReleaseMap,
-  type OpenClawConfigurationDocument,
   type PluginApprovers,
   type PluginDesiredState,
   type PluginDriver,
   type PluginDriverIdentity,
   type RevisionHarnessDescriptor,
 } from "@openclaw-enterprise/contracts";
-import { readOpenClawSettings, type OpenClawSettings } from "./openclaw-settings.ts";
+import type { ConfiguredHarness } from "./configured-harness.ts";
 import {
   ConfigurationHarnessError,
   PluginPolicyValidationError,
@@ -70,7 +69,7 @@ export function validatePluginSettings(
   driver: PluginDriver,
   plugins: PluginDesiredState | undefined,
   approvers: PluginApprovers | undefined,
-  settings: OpenClawSettings,
+  { harnessId, values }: ConfiguredHarness,
   source: "request" | "stored" | "deployment",
   releases?: PluginReleaseMap,
 ): void {
@@ -80,7 +79,7 @@ export function validatePluginSettings(
       approvers,
       releases,
       source === "deployment" ? "deployment" : "draft",
-      settings.harnessId,
+      harnessId,
     );
   } catch (error) {
     if (source !== "request" && error instanceof PluginPolicyValidationError) {
@@ -90,7 +89,7 @@ export function validatePluginSettings(
   }
   if (plugins && Object.keys(plugins).length > 0) {
     try {
-      driver.validateAgentConfiguration?.(plugins, settings.values);
+      driver.validateAgentConfiguration?.(plugins, values);
     } catch (error) {
       if (error instanceof ConfigurationHarnessError) {
         throw error;
@@ -105,7 +104,7 @@ export function validatePluginSettings(
 export async function validatePluginCredentialSources(
   driver: PluginDriver | undefined,
   plugins: PluginDesiredState | undefined,
-  sources: readonly StoredCredentialSource[],
+  sources: readonly CredentialSource[],
   harnessAuth?: HarnessAuthBinding | null,
   templates?: ReadonlyMap<string, ConnectionTemplateVersion>,
   releases?: PluginReleaseMap,
@@ -159,8 +158,7 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
     principalId: string,
     plugins: PluginDesiredState | undefined,
     approvers: PluginApprovers | undefined,
-    readValues: () =>
-      Readonly<OpenClawConfigurationDocument> | Promise<Readonly<OpenClawConfigurationDocument>>,
+    readHarness: () => ConfiguredHarness | Promise<ConfiguredHarness>,
     previous?: {
       readonly plugins?: PluginDesiredState;
       readonly pluginDriver?: PluginDriverIdentity;
@@ -174,8 +172,8 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
     if (!hasSelections && !approvers?.length) {
       return { driver: undefined, releases: undefined };
     }
-    const settings = readOpenClawSettings(await readValues());
-    const driver = dependencies.pluginDriver(settings.harnessId, plugins ?? {});
+    const configured = await readHarness();
+    const driver = dependencies.pluginDriver(configured.harnessId, plugins ?? {});
     if (hasSelections) {
       pluginOwner(driver, previous);
     }
@@ -186,7 +184,7 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
       driver,
       plugins,
     );
-    validatePluginSettings(driver, plugins, approvers, settings, source, releases);
+    validatePluginSettings(driver, plugins, approvers, configured, source, releases);
     return { driver, releases };
   }
 

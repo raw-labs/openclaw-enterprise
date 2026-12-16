@@ -141,14 +141,15 @@ principal's access. OCC verifies that each Source is ready, static and owned by
 the selected TokenService. It checks Gateway delivery support and records the
 owner instance in the revision. This check reads no credential values.
 
-OCC reads the stored Configuration (`openclaw.json` in a Kubernetes ConfigMap).
-`packages/occ/src/openclaw-settings.ts:readOpenClawSettings` identifies the Harness.
-OCC checks its approval and execution mode. The Sandbox Driver can apply `configureAgent`
-to a frozen copy. `prepareOpenClawSettings` fills missing [Gateway defaults](../../reference/configuration.md#agent-references-and-immutable-versions).
-It sets logging only when Compute does not manage it. The stored values and generation stay unchanged.
-After Configuration Driver validation, `requireConfiguredHarness` rejects a different Harness.
-
-OCE refuses an explicit OpenClaw sandbox mode other than `"off"` or a `tools.exec.host` of `"sandbox"` at save and
+Next OCC reads the selected Configuration Driver's stored document. For the
+bundled Kubernetes Driver, that document is the `openclaw.json` ConfigMap entry.
+When the selected Sandbox Driver exposes `configureAgent`, OCC transforms a
+frozen copy before Configuration Driver validation and Harness selection. The
+stored reusable Configuration and its generation remain unchanged.
+[`admitGatewaySecurityDefaults`](../../../packages/occ/src/gateway-security-defaults.ts)
+then fills the [Gateway security defaults](../../reference/configuration.md#agent-references-and-immutable-versions)
+on the copy. It preserves explicit settings. OCE refuses an explicit OpenClaw
+sandbox mode other than `"off"` or a `tools.exec.host` of `"sandbox"` at save and
 deployment because OCE provides the Agent's sandbox. Compute then
 checks the Harness authentication binding (Kubernetes Compute also runs the shared
 `requireOpenClawRoster`, the dedicated OpenClaw and Codex `main` Agent rules, and
@@ -169,20 +170,25 @@ earlier rendering, until the Agent is deployed again. Every Compute Driver refus
 a Codex approval policy outside `never`, `on-request` and `on-failure` this way;
 Kubernetes also refuses a `gateway.auth.password` other than the
 `OPENCLAW_GATEWAY_PASSWORD` reference. The selected PluginDriver's
-optional `validateAgentConfiguration` checks plugins against those same values.
-Only then does `forRevision` apply
+optional `validateAgentConfiguration` then checks plugin selections against the
+admitted values. OCC then applies
 [`withAgentIdentityName`](../../../packages/occ/src/openclaw-roster.ts), which
 sets the Agent name as the sole roster entry's `identity.name` unless the
 Configuration names it ([rules](../../reference/agents/deployment.md#versions-and-deployment)).
-OCC freezes the result, including unresolved inline SecretRefs, in
-`AgentRevision.configuration`; separate `configurationId`, `configurationKind`,
-and `configurationGeneration` fields pin the selected Configuration metadata.
-The Agent revision also pins the selected OpenClaw or Codex Harness descriptor,
-execution mode, Compute identity, optional Sandbox identity, Agent service
-principal and normalized Source bindings. Model bindings identify the selected TokenService.
-Backend locators and value bytes are not stored in the Agent revision. Subsequent nested
-Configuration edits increment its generation but affect only later explicit
-deployments; historical Agent revisions and their admitted snapshots remain unchanged.
+OCC freezes the values and unresolved SecretRefs in `AgentRevision.configuration`.
+The revision pins `configurationId`, `configurationKind`, `configurationGeneration`,
+the OpenClaw or Codex Harness descriptor, execution mode, Compute and optional
+Sandbox identities, Agent service principal and normalized Source bindings.
+Model bindings identify the selected TokenService. The revision excludes backend
+locators and credential values. Later Configuration edits apply to new deployments.
+
+After any required runtime credential provisioning,
+[`prepareComputeRevision`](../../../packages/occ/src/deployment-revision.ts)
+calls the optional `admitRevision` hook. [Kubernetes Compute](../../../apps/controller/src/drivers/compute/kubernetes/index.ts)
+uses `gatewayToolAndSkillConfiguration` during admission, preparation and activation.
+It refuses [malformed settings](../../reference/drivers/compute-admission.md#gateway-tools-and-skills)
+and [oversized Gateway ConfigMaps](../../reference/drivers/compute-admission.md#gateway-configmap-size)
+before OCC saves the revision or queues replacement.
 
 OCC saves the selected Driver's optional `snapshotRuntimeInputs` result in
 `compute.runtimeInputs`. For locally managed dedicated Codex without protected
@@ -206,6 +212,9 @@ starts OpenClaw with `OPENCLAW_CONFIG_READONLY=1` whenever that file's directory
 is not writable, so OpenClaw skips its last-known-good backup. It never mounts
 the mutable Configuration Driver ConfigMap; each changed admitted generation
 selects a new immutable snapshot and rolls the stable Agent gateway.
+
+[`KubernetesComputeDriver.reconcile`](../../../apps/controller/src/drivers/compute/kubernetes/index.ts)
+rechecks the rendered size at `gateway_config_map` only when creating a missing snapshot.
 
 During embedded repair or activation, Compute can update the gateway Deployment
 template. It can remove the predecessor revision's gateway ConfigMap only after

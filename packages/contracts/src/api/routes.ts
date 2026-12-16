@@ -13,6 +13,7 @@ import {
   SandboxPolicyViewResponse,
   SandboxPolicyUpdateBody,
   SandboxPolicyValidateBody,
+  SandboxPolicyValidateResponse,
   SandboxPolicyApplyBody,
   SandboxPolicyEditingBody,
   SandboxPolicyRecommendationsResponse,
@@ -127,6 +128,7 @@ import {
   AgentRevisionListQuery,
   DeploymentParams,
   EmptyQuery,
+  NamespacePolicyResourceKindSchema,
   IAMAccessBindingParams,
   IAMRoleParams,
   IAMServicePrincipalParams,
@@ -1341,10 +1343,22 @@ export const occApiRoutes = [
     iamAction: "administer",
     resourceKind: "installation",
     authorizationTarget: "namespace_iam",
-    summary: "List exact Namespace IAM Roles",
+    summary: "List Namespace IAM Roles, optionally filtered by ID",
     tags: ["IAM"],
     schema: {
-      querystring: EmptyQuery,
+      querystring: Type.Object(
+        {
+          ids: Type.Optional(
+            Type.String({
+              description:
+                "Comma-separated Role IDs, each up to 200 characters. Missing IDs are omitted.",
+              maxLength: 4000,
+              pattern: "^[^,\\s\\u0000]{1,200}(,[^,\\s\\u0000]{1,200})*$",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
       params: NamespaceParams,
       response: { 200: IAMRoleListResponse, ...readErrors },
     },
@@ -1406,10 +1420,22 @@ export const occApiRoutes = [
     iamAction: "administer",
     resourceKind: "installation",
     authorizationTarget: "namespace_iam",
-    summary: "List exact Namespace IAM AccessBindings",
+    summary: "List Namespace IAM AccessBindings, optionally filtered by resource kind and ID",
     tags: ["IAM"],
     schema: {
-      querystring: EmptyQuery,
+      querystring: Type.Object(
+        {
+          resourceKind: Type.Optional(NamespacePolicyResourceKindSchema),
+          resourceId: Type.Optional(
+            Type.String({
+              description: "Exact target ID. Supply both resourceKind and resourceId or neither.",
+              maxLength: 200,
+              pattern: "^[^\\s\\u0000]+$",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
       params: NamespaceParams,
       response: { 200: IAMAccessBindingListResponse, ...readErrors },
     },
@@ -2298,12 +2324,14 @@ export const occApiRoutes = [
     resourceKind: "agent",
     authorizationTarget: "agent",
     summary: "Preview Agent network policy admission without saving or applying",
+    description:
+      "Omit binary to select every process in the Agent's sandbox (/**). A successful preview returns explicit selectors and any request restrictions on protected ports.",
     tags: ["Agents"],
     schema: {
       params: SandboxPolicyParams,
       querystring: EmptyQuery,
       body: SandboxPolicyValidateBody,
-      response: { 200: ConfigurationValidationResponse, ...createErrors },
+      response: { 200: SandboxPolicyValidateResponse, ...createErrors },
     },
   },
   {
@@ -2330,7 +2358,9 @@ export const occApiRoutes = [
     iamAction: "manage_policy",
     resourceKind: "agent",
     authorizationTarget: "agent",
-    summary: "Replace one Agent network policy additions",
+    summary: "Replace an Agent's network policy additions",
+    description:
+      "Omit binary to select every process in the Agent's sandbox (/**). Saving preserves the running policy until deployment or a successful live application.",
     tags: ["Agents"],
     schema: {
       params: SandboxPolicyParams,
@@ -2349,6 +2379,8 @@ export const occApiRoutes = [
     authorizationTarget: "agent",
     summary:
       "Queue policy application to the running Agent revision, optionally replacing saved additions",
+    description:
+      "For a Sandbox that supports live application, omit binary in an addition to select every process in the Agent's sandbox (/**).",
     tags: ["Agents"],
     schema: {
       params: SandboxPolicyParams,

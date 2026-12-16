@@ -12,7 +12,10 @@ import { isNonEmptyString } from "@openclaw-enterprise/utils";
 import { normalizeRequestSecretBindings } from "./agent-provisioning.ts";
 import { driverOperation } from "./driver-operation.ts";
 import type { ModelPolicyAgent } from "./configured-harness.ts";
-import { freezeConfigurationValues } from "./configuration-settings.ts";
+import {
+  freezeConfigurationValues,
+  validateConfigurationSettings,
+} from "./configuration-settings.ts";
 import {
   ConfigurationGenerationConflictError,
   DependencyUnavailableError,
@@ -22,7 +25,8 @@ import {
   SecretBindingValidationError,
 } from "./errors.ts";
 import { accessBindingsTargeting, type RemovedAccessBinding } from "./iam-policy-cleanup.ts";
-import { validateOpenClawDraft } from "./openclaw-settings.ts";
+import { validateModelProviderSettings } from "./model-provider-settings.ts";
+import { requireDeployableRoster } from "./openclaw-roster.ts";
 import type { PlatformReadView } from "./ports/platform-read-view.ts";
 import type { PlatformUnitOfWork } from "./ports/platform-unit-of-work.ts";
 import type { ControllerAuthority } from "./controller-authority.ts";
@@ -618,7 +622,9 @@ export function createConfigurationOperations(deps: ConfigurationOperationsDepen
     secretBindings?: SecretBindings,
     agent?: ModelPolicyAgent,
   ): void {
-    validateOpenClawDraft(values, options, agent);
+    validateModelProviderSettings(values, options);
+    validateConfigurationSettings(values, options);
+    requireDeployableRoster(values, options, agent);
     deps.validateComputeConfiguration(values, options);
     deps.requireBundledChannelBindings(values, secretBindings);
   }
@@ -653,11 +659,7 @@ export function createConfigurationOperations(deps: ConfigurationOperationsDepen
           "The Credential Source does not belong to the exact Namespace.",
         );
       }
-      if (
-        selected.ownerCapability !== "token_service" ||
-        selected.type !== "static" ||
-        selected.state !== "ready"
-      ) {
+      if (selected.type !== "static" || selected.state !== "ready") {
         throw new ResourceStateConflictError(
           "Gateway bindings require a ready static TokenService Credential Source.",
         );
