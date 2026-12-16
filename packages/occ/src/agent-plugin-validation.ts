@@ -9,14 +9,13 @@ import {
   type CredentialSource,
   type HarnessAuthBinding,
   type PluginReleaseMap,
-  type OpenClawConfigurationDocument,
   type PluginApprovers,
   type PluginDesiredState,
   type PluginDriver,
   type PluginDriverIdentity,
   type RevisionHarnessDescriptor,
 } from "@openclaw-enterprise/contracts";
-import { resolveConfiguredHarnessId } from "./configured-harness.ts";
+import type { ConfiguredHarness } from "./configured-harness.ts";
 import {
   ConfigurationHarnessError,
   PluginPolicyValidationError,
@@ -70,7 +69,7 @@ export function validatePluginSettings(
   driver: PluginDriver,
   plugins: PluginDesiredState | undefined,
   approvers: PluginApprovers | undefined,
-  values: Readonly<OpenClawConfigurationDocument>,
+  { harnessId, values }: ConfiguredHarness,
   source: "request" | "stored" | "deployment",
   releases?: PluginReleaseMap,
 ): void {
@@ -80,7 +79,7 @@ export function validatePluginSettings(
       approvers,
       releases,
       source === "deployment" ? "deployment" : "draft",
-      resolveConfiguredHarnessId(values),
+      harnessId,
     );
   } catch (error) {
     if (source !== "request" && error instanceof PluginPolicyValidationError) {
@@ -159,8 +158,7 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
     principalId: string,
     plugins: PluginDesiredState | undefined,
     approvers: PluginApprovers | undefined,
-    readValues: () =>
-      Readonly<OpenClawConfigurationDocument> | Promise<Readonly<OpenClawConfigurationDocument>>,
+    readHarness: () => ConfiguredHarness | Promise<ConfiguredHarness>,
     previous?: {
       readonly plugins?: PluginDesiredState;
       readonly pluginDriver?: PluginDriverIdentity;
@@ -174,8 +172,8 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
     if (!hasSelections && !approvers?.length) {
       return { driver: undefined, releases: undefined };
     }
-    const values = await readValues();
-    const driver = dependencies.pluginDriver(resolveConfiguredHarnessId(values), plugins ?? {});
+    const configured = await readHarness();
+    const driver = dependencies.pluginDriver(configured.harnessId, plugins ?? {});
     if (hasSelections) {
       pluginOwner(driver, previous);
     }
@@ -186,7 +184,7 @@ export function createAgentPluginValidation(dependencies: AgentPluginValidationD
       driver,
       plugins,
     );
-    validatePluginSettings(driver, plugins, approvers, values, source, releases);
+    validatePluginSettings(driver, plugins, approvers, configured, source, releases);
     return { driver, releases };
   }
 

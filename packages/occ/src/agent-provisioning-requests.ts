@@ -64,9 +64,9 @@ import type { createAgentDeploymentAdmission } from "./agent-deployment-admissio
 import {
   requireConfiguredHarness,
   resolveConfiguredHarness,
-  resolveConfiguredHarnessId,
   type ModelPolicyAgent,
 } from "./configured-harness.ts";
+import { freezeConfigurationValues } from "./configuration-settings.ts";
 import type { ControllerAuthority } from "./controller-authority.ts";
 import type { ControllerTransactions } from "./controller-transactions.ts";
 import { workMatchesRevision, type ControllerWork } from "./controller-work.ts";
@@ -375,7 +375,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         configurationInput,
         () => authorizeProvisioningRequest(principalId, input.namespaceId),
       );
-      return { configurationInput, reservedAgentId };
+      return { configurationInput, reservedAgentId, configured };
     }
 
     const replay = await transactions.read((state) =>
@@ -387,8 +387,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
     const prepared =
       replay === undefined
         ? await prepareNewRequest(originalConfiguration, harnessAuth)
-        : { configurationInput: originalConfiguration, reservedAgentId: undefined };
-    const { configurationInput, reservedAgentId } = prepared;
+        : undefined;
     return transactions.transact(async (state) => {
       const namespace = await lockNamespace(state, input.namespaceId);
       if (namespace.status !== "ready") {
@@ -426,13 +425,23 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         id: namespace.id,
         namespaceId: namespace.id,
       });
+      // Only the immutable Configuration selection survives preflight. Recheck permissions,
+      // plugin releases and repository policy under the Namespace lock.
+      const configurationInput = prepared?.configurationInput ?? originalConfiguration;
+      const reservedAgentId = prepared?.reservedAgentId;
+      const configured =
+        prepared?.configured ??
+        resolveConfiguredHarness(
+          configurationInput.values,
+          dependencies.modelPolicyAgent(executionMode),
+        );
       const { driver, releases } = await pluginValidation.validateAgentPlugins(
         state,
         namespace.id,
         principalId,
         plugins,
         pluginApprovers,
-        () => configurationInput.values,
+        () => configured,
       );
       // Provisioning creates the Agent before it has tool sources. Bind the account
       // on the saved Agent after the initial install.
@@ -449,48 +458,24 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
       await validateContent(configurationInput);
       const repositoryAccess = repository.repositorySettings(namespace.id, input.repositoryAccess);
       validateRepositoryDeliveryProfiles(repositoryAccessSelections(repositoryAccess));
-      // Refuse repository bindings the topology cannot deliver, with Agent create's 409, before
-      // queueing work the worker's admission would refuse (finding 1145). Unlike Agent save, a
-      // Compute Driver without repository support is refused here too: deployment would be.
-      // authorizeProvisioningRecord repeats this check for the stored record, after the Harness
-      // authentication check; this copy also runs where no durable record can be stored.
-      if (repositoryAccess?.repositories.length) {
+      // Refuse unsupported repository bindings before queueing (finding 1145). Check plugin
+      // placement before the broker proxy, as on Agent save. Replay checks the stored plan again.
+      const placement = Object.freeze({ id: configured.harnessId, mode: executionMode });
+      const hasRepositories = (repositoryAccess?.repositories.length ?? 0) > 0;
+      if (hasRepositories) {
         validateRepositoryTopology(
           compute,
-          {
-            id: resolveConfiguredHarnessId(
-              configurationInput.values,
-              dependencies.modelPolicyAgent(executionMode),
-            ),
-            version: "provisioning",
-            mode: executionMode,
-          },
+          { ...placement, version: "provisioning" },
           sandboxPolicy.sandboxDriver()?.id,
         );
       }
-      // Plugins the Plugin Driver cannot run in this Harness, as Agent save refuses them;
-      // authorizeProvisioningRecord repeats this check for the stored record.
       if (driver) {
-        pluginValidation.validatePluginPlacement(driver, plugins, {
-          id: resolveConfiguredHarnessId(
-            configurationInput.values,
-            dependencies.modelPolicyAgent(executionMode),
-          ),
-          mode: executionMode,
-        });
+        pluginValidation.validatePluginPlacement(driver, plugins, placement);
       }
-      // A Codex network proxy that blocks the repository credential broker, as Agent save refuses
-      // it; authorizeProvisioningRecord repeats this check for the stored record.
-      if (repositoryAccess?.repositories.length) {
+      if (hasRepositories) {
         validateRepositoryBrokerNetworkProxy(
-          {
-            id: resolveConfiguredHarnessId(
-              configurationInput.values,
-              dependencies.modelPolicyAgent(executionMode),
-            ),
-            mode: executionMode,
-          },
-          configurationInput.values,
+          placement,
+          configured.values,
           sandboxPolicy.sandboxDriver(),
         );
       }
@@ -894,11 +879,13 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         requireSandboxOpenClawMode(sandbox, harness.mode);
       }
     }
-    const effectiveConfiguration = statusRead
-      ? plan.configuration.values
-      : (sandbox?.configureAgent?.(plan.configuration.values, harness) ??
-        plan.configuration.values);
-    requireConfiguredHarness(effectiveConfiguration, harness.id);
+    const transformed = statusRead
+      ? undefined
+      : sandbox?.configureAgent?.(configured.values, harness);
+    const effective =
+      transformed == null
+        ? configured
+        : requireConfiguredHarness(freezeConfigurationValues(transformed), configured.harnessId);
     if (compute.validateHarnessAuth === undefined) {
       throw new DependencyUnavailableError(
         "The Compute Driver cannot validate Harness authentication.",
@@ -922,7 +909,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         plan.configuration.secretBindings,
       );
       if (asRecord(record.plan)?.initialWorkspaceFiles !== undefined) {
-        validateWorkspaceSetupTopology(compute, harness, effectiveConfiguration, sandbox?.id);
+        validateWorkspaceSetupTopology(compute, harness, effective.values, sandbox?.id);
       }
       // The request checks repository bindings before queueing (provisionAgent); retry and the
       // worker check them again until the Agent exists, when admitRepositoryCredentials does.
@@ -936,7 +923,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         principalId,
         plugins,
         normalizeAgentPluginApprovers(record.plan.pluginApprovers as PluginApprovers | undefined),
-        () => effectiveConfiguration,
+        () => effective,
         {
           ...(plugins && { plugins }),
           ...(validPluginDriverIdentity(record.plan.pluginDriver)
@@ -949,7 +936,7 @@ export function createProvisioningRequests(dependencies: ProvisioningRequestDepe
         pluginValidation.validatePluginPlacement(driver, plugins, harness);
       }
       if (Array.isArray(repositories) && repositories.length > 0) {
-        validateRepositoryBrokerNetworkProxy(harness, effectiveConfiguration, sandbox);
+        validateRepositoryBrokerNetworkProxy(harness, effective.values, sandbox);
       }
     }
     // Retry keeps this admission before its lifecycle checks.

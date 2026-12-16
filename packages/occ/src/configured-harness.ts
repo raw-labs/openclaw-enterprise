@@ -1022,10 +1022,12 @@ export function resolveConfiguredHarnessId(
 export function requireConfiguredHarness(
   values: Readonly<OpenClawConfigurationDocument>,
   harnessId: string,
-): void {
-  if (resolveConfiguredHarnessId(values) !== harnessId) {
+): ConfiguredHarness {
+  const configured = resolveConfiguredHarness(values);
+  if (configured.harnessId !== harnessId) {
     throw new SandboxHarnessConflictError();
   }
+  return configured;
 }
 
 /**

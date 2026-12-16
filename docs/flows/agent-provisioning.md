@@ -1,7 +1,7 @@
 ---
 created: "2026-09-23"
 updated: "2026-12-16"
-last_updated_session: "authoring-run/cc6a06e1-f037-4185-8e63-387c481b25ff"
+last_updated_session: "authoring-run/6eea0647-5409-47e2-bad6-a60c70342f9f"
 ---
 
 # Agent provisioning flow
@@ -92,15 +92,15 @@ references and missing or `runtime` authentication. A taken Agent name returns
 Before Channel calls and writes, `validateProvisioningModel` checks current routes.
 If the Sandbox changes the Harness before or after Compute resolves settings,
 `requireConfiguredHarness` raises `SANDBOX_HARNESS_CONFLICT` (HTTP `409`).
-Create keeps the accepted job across retries until the administrator corrects the Sandbox.
+After Sandbox correction, retry resumes the same job.
 The API and [Worker](../../apps/controller/src/worker.ts) share `agentModelGrant` for Box's whole-Agent route.
-Template edits can block queued work. Status remains readable. Replay rechecks grants.
+Template edits can block work without hiding status. Replay rechecks the saved plan’s Harness and grants.
 [Deployment admission](credential-source-lifecycle.md#3-bind-and-admit-an-agent-revision)
 rechecks the saved Agent before delivery.
 
 After Configuration checks, OCC validates Channel credentials. Each Slack app or bot token binds a ready static [Gateway Source](../reference/drivers/kubernetes-compute/gateway-credentials.md). OCC checks exact `operate` permission. After TokenService resolves the token, OCC rechecks provisioning authority, Source ownership and delivery support. The Slack Driver checks roles and authenticates bot tokens. Queued work neither pins versions nor revalidates Slack credentials.
 
-OCC validates Namespace repository selections before queueing. Undeliverable bindings, including Sandbox repositories, retain Agent create's `409` on admission and retry ([Compute admission](../reference/drivers/compute-admission.md)). Initial workspace files require the selected Sandbox's `validateWorkspaceSetup`; Compute delegates validation or refuses unsupported placement before staging. Deployment checks the Harness topology.
+[Plugin](agent-plugins.md), repository and broker proxy checks share one Harness selection. Undeliverable repositories, including Sandbox bindings, return `409` on admission and retry. [Compute](../reference/drivers/compute-admission.md) delegates initial file validation to the Sandbox’s `validateWorkspaceSetup` or refuses unsupported placement before staging. Deployment rechecks topology.
 
 OCC stores the request and deduplication fingerprint in `agent_provisioning_work`, then queues `controller_work` with `work_kind = 'provisioning'`. The same actor, Namespace, and request ID return existing work; changed input conflicts. Configuration and Agent creation follow.
 
@@ -247,6 +247,7 @@ remain; for migration `0049` blockers, see [legacy bindings](../reference/settin
 
 ## Changelog
 
+- 2026-12-16 23:11: Trace Harness reuse. (authoring-run/6eea0647-5409-47e2-bad6-a60c70342f9f - 0f9e6e8269ffcc6fee1a4640d17501ba5ac5db96)
 - 2026-12-16 09:04: Trace Harness conflicts and same-job retry. (authoring-run/cc6a06e1-f037-4185-8e63-387c481b25ff - 766560bfcad29753b17f867093def0742bba150d)
 - 2026-12-14 16:56: Trace member admission and account checks (authoring-run/737fd42c-3785-4f6d-8921-3e4e752452ed - 1e6edef875094278f2e2ad7dc068fefe2d8d31f9)
 - 2026-12-11 11:24: Trace the Worker model grant. (authoring-run/3b0b597a-5e5d-472f-acf6-3f9cf1e5c2a8 - 075de117df3b85c8091acf4089e3f297dfc7e7d7)

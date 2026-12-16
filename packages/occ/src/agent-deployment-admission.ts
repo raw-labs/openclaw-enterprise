@@ -1893,7 +1893,7 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
       refuseUndeployableConfigurationValues(configuration.values);
       dependencies.validateComputeConfiguration(configuration.values);
       await configurationDriver.validate({ ...configuration, values: admittedConfiguration });
-      requireConfiguredHarness(admittedConfiguration, configuredHarnessId);
+      const effective = requireConfiguredHarness(admittedConfiguration, configuredHarnessId);
       validateAgentHarnessAuth(
         compute,
         revisionHarness,
@@ -1940,7 +1940,7 @@ export function createAgentDeploymentAdmission(dependencies: DeploymentAdmission
           driver,
           lockedAgent.plugins,
           lockedAgent.pluginApprovers,
-          admittedConfiguration,
+          effective,
           "deployment",
           releases,
         );
