@@ -1,3 +1,9 @@
+import { openShellAdmissionSandbox } from "./sandbox-driver-installation-fixture.ts";
+import {
+  admitGitHubRepositoryCredentials,
+  githubRepositorySourceCeiling,
+  prepareGitHubRepositorySource,
+} from "../../apps/controller/src/composition/github-repository-admission.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -113,21 +119,16 @@ test("selected repository response requires exact IDs, names and permissions and
   }
 });
 
-import {
-  admitOpenShellRepositoryCredentials,
-  openShellRepositorySourceCeiling,
-  prepareOpenShellRepositorySource,
-} from "../../apps/controller/src/composition/openshell-credential-admission.ts";
 import { GitHubRepositoryPolicy } from "../../apps/controller/src/drivers/repo/github/policy.ts";
 import {
   validateGitHubRepositoryRegistry,
   resolveSelectedRepositoryGrant,
 } from "../../apps/controller/src/drivers/repo/github/access/registry.ts";
+import type { RepositoryNetworkGrant } from "../../packages/contracts/src/index.ts";
 import {
-  isGitHubAppRepositoriesWithinCeiling,
   isGitHubAppSourceScopeCurrent,
   qualifyGitHubAppSourceScopeWithCeiling,
-} from "../../apps/controller/src/drivers/token-service/github-app-source.ts";
+} from "../../apps/controller/src/connections/github-app-enrollment.ts";
 
 test("ordinary fresh selections resolve one or N repositories without broadening explicit historical grants", () => {
   const createRegistry = (bPermissions = grant.permissions) =>
@@ -274,8 +275,7 @@ test("GitHub App Source ceiling check enforces pinned owners even with short reg
     namespaceId: "team",
     name: "GitHub app",
     type: "github-app-installation" as const,
-    clientId: "ccr_1",
-    ownerCapability: "token_service" as const,
+    credentialClientId: "ccr_1",
     tokenServiceInstanceId: "tsi_1",
     state: "ready" as const,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -289,9 +289,7 @@ test("GitHub App Source ceiling check enforces pinned owners even with short reg
 
   // A qualified Installation ceiling pins the owner for a short-name registry entry.
   const pinnedCeiling = [{ repository: "org-a/app", access: "read" as const }];
-  assert.equal(isGitHubAppRepositoriesWithinCeiling(orgB, registry, pinnedCeiling), false);
   assert.equal(isGitHubAppSourceScopeCurrent(source(orgB), registry, pinnedCeiling), false);
-  assert.equal(isGitHubAppRepositoriesWithinCeiling(orgA, registry, pinnedCeiling), true);
   assert.equal(isGitHubAppSourceScopeCurrent(source(orgA), registry, pinnedCeiling), true);
 
   // Combining a qualified ceiling with a short-name entry still pins the qualified owner.
@@ -299,13 +297,13 @@ test("GitHub App Source ceiling check enforces pinned owners even with short reg
     { repository: "org-a/app", access: "read" as const },
     { repository: "app", access: "write" as const },
   ];
-  assert.equal(isGitHubAppRepositoriesWithinCeiling(orgB, registry, mixedCeiling), false);
-  assert.equal(isGitHubAppRepositoriesWithinCeiling(orgA, registry, mixedCeiling), true);
+  assert.equal(isGitHubAppSourceScopeCurrent(source(orgB), registry, mixedCeiling), false);
+  assert.equal(isGitHubAppSourceScopeCurrent(source(orgA), registry, mixedCeiling), true);
 
   // An empty ceiling delegates nothing; a short-name-only ceiling accepts either owner.
-  assert.equal(isGitHubAppRepositoriesWithinCeiling(orgA, registry, []), false);
+  assert.equal(isGitHubAppSourceScopeCurrent(source(orgA), registry, []), false);
   assert.equal(
-    isGitHubAppRepositoriesWithinCeiling(orgB, registry, [{ repository: "app", access: "read" }]),
+    isGitHubAppSourceScopeCurrent(source(orgB), registry, [{ repository: "app", access: "read" }]),
     true,
   );
 
@@ -384,8 +382,7 @@ test("staged repository Source reuse and admission reject shared Sources whose f
     namespaceId: "team",
     name: id,
     type: "github-app-installation" as const,
-    clientId: "ccr_1",
-    ownerCapability: "token_service" as const,
+    credentialClientId: "ccr_1",
     tokenServiceInstanceId: "tsi_1",
     state: "ready" as const,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -402,7 +399,7 @@ test("staged repository Source reuse and admission reject shared Sources whose f
   ]);
   const singleSource = makeSource("cs_single", [{ repositoryId: "101", repository: "org-a/app" }]);
   const tightenedCeiling = [{ repository: "org-a/app", access: "read" as const }];
-  const prepared = prepareOpenShellRepositorySource(registry, {
+  const prepared = prepareGitHubRepositorySource(registry, {
     namespaceId: "team",
     access: {
       githubAppClientId: "ccr_1",
@@ -418,7 +415,7 @@ test("staged repository Source reuse and admission reject shared Sources whose f
     { repository: "org-a/app", access: "read" },
   ]);
   assert.deepEqual(
-    openShellRepositorySourceCeiling(registry, {
+    githubRepositorySourceCeiling(registry, {
       namespaceId: "team",
       source: sharedSource,
       bindings: appBindings,
@@ -427,7 +424,7 @@ test("staged repository Source reuse and admission reject shared Sources whose f
     [],
   );
   assert.deepEqual(
-    openShellRepositorySourceCeiling(registry, {
+    githubRepositorySourceCeiling(registry, {
       namespaceId: "team",
       source: singleSource,
       bindings: appBindings,
@@ -436,7 +433,8 @@ test("staged repository Source reuse and admission reject shared Sources whose f
     [{ repository: "org-a/app", access: "read" }],
   );
   assert.equal(
-    admitOpenShellRepositoryCredentials(registry, {
+    admitGitHubRepositoryCredentials(registry, {
+      sandbox: openShellAdmissionSandbox(),
       namespaceId: "team",
       source: sharedSource,
       bindings: appBindings,
@@ -446,12 +444,170 @@ test("staged repository Source reuse and admission reject shared Sources whose f
     undefined,
   );
   assert.ok(
-    admitOpenShellRepositoryCredentials(registry, {
+    admitGitHubRepositoryCredentials(registry, {
+      sandbox: openShellAdmissionSandbox(),
       namespaceId: "team",
       source: singleSource,
       bindings: appBindings,
       grants: [{ repository: "org-a/app", access: "read" }],
       ceiling: tightenedCeiling,
     }),
+  );
+});
+
+test("native Git token issuance narrows permissions to effective Agent grants", () => {
+  const broadPermissions = {
+    metadata: "read",
+    contents: "write",
+    issues: "write",
+    pull_requests: "write",
+    actions: "write",
+    workflows: "write",
+  };
+  const registry = validateGitHubRepositoryRegistry(
+    {
+      version: 1,
+      backendId: "github",
+      providerInstanceId: "github",
+      appId: "10",
+      githubInstallationId: "20",
+      maximumDurationSeconds: 3600,
+      repositories: ["a", "b"].map((name, index) => ({
+        repositoryRef: name,
+        repositoryId: String(101 + index),
+        repository: `team/${name}`,
+        namespaces: [
+          {
+            namespaceId: "team",
+            profiles: ["github-repository"],
+            nativeGit: "v1",
+            permissions: broadPermissions,
+          },
+        ],
+      })),
+    },
+    "github",
+  );
+  const policy = new GitHubRepositoryPolicy({ driverId: "github", backendId: "github" }, registry, {
+    sessionDurationSeconds: 600,
+  });
+  const singleBinding = policy.resolve({
+    namespaceId: "team",
+    bindings: [{ repositoryRef: "a" }],
+  }).bindings;
+  const bothBindings = policy.resolve({
+    namespaceId: "team",
+    bindings: [{ repositoryRef: "a" }, { repositoryRef: "b" }],
+  }).bindings;
+
+  const mintedPermissions = (
+    bindings: typeof singleBinding,
+    grants: readonly RepositoryNetworkGrant[],
+  ) => {
+    const resolvedGrant = resolveSelectedRepositoryGrant(
+      registry,
+      "team",
+      "revision-native",
+      bindings,
+      grants,
+    );
+    const scope = prepareProviderScope("https://api.github.com", resolvedGrant);
+    const requestBody = JSON.parse(
+      providerRequestOptions(scope, "issue", "fixture-jwt", undefined).body,
+    ) as { repository_ids: number[]; permissions: Record<string, string> };
+    assert.deepEqual(requestBody.permissions, resolvedGrant.permissions);
+    return requestBody.permissions;
+  };
+
+  // Read-only grant downgrades contents/issues/pull_requests to read and omits workflows/actions.
+  assert.deepEqual(mintedPermissions(singleBinding, [{ repository: "team/a", access: "read" }]), {
+    contents: "read",
+    issues: "read",
+    metadata: "read",
+    pull_requests: "read",
+  });
+
+  // Write grant preserves approved workflows: write alongside contents/issues/pull_requests: write, dropping unreachable actions.
+  assert.deepEqual(mintedPermissions(singleBinding, [{ repository: "team/a", access: "write" }]), {
+    contents: "write",
+    issues: "write",
+    metadata: "read",
+    pull_requests: "write",
+    workflows: "write",
+  });
+
+  // Coarse-grained v1 bundles issues and pull_requests behind the same REST read gate while capping write per operation.
+  assert.deepEqual(
+    mintedPermissions(singleBinding, [
+      {
+        repository: "team/a",
+        access: "write",
+        apiLimits: { issues: "read", pull_requests: "none" },
+      },
+    ]),
+    {
+      contents: "write",
+      issues: "read",
+      metadata: "read",
+      pull_requests: "read",
+      workflows: "write",
+    },
+  );
+  assert.deepEqual(
+    mintedPermissions(singleBinding, [
+      {
+        repository: "team/a",
+        access: "write",
+        apiLimits: { issues: "none", pull_requests: "write" },
+      },
+    ]),
+    {
+      contents: "write",
+      issues: "read",
+      metadata: "read",
+      pull_requests: "write",
+      workflows: "write",
+    },
+  );
+
+  // Git-only grants omit both issues and pull_requests, keep workflows: write only on Git write, and cap contents by Git access.
+  for (const apiLimits of [
+    { default: "none" as const },
+    { issues: "none" as const, pull_requests: "none" as const },
+  ]) {
+    assert.deepEqual(
+      mintedPermissions(singleBinding, [{ repository: "team/a", access: "read", apiLimits }]),
+      {
+        contents: "read",
+        metadata: "read",
+      },
+    );
+    assert.deepEqual(
+      mintedPermissions(singleBinding, [{ repository: "team/a", access: "write", apiLimits }]),
+      {
+        contents: "write",
+        metadata: "read",
+        workflows: "write",
+      },
+    );
+  }
+
+  // When a bound sibling has no grant, PR creation is withheld and token pull_requests narrows to read.
+  assert.deepEqual(mintedPermissions(bothBindings, [{ repository: "team/a", access: "write" }]), {
+    contents: "write",
+    issues: "write",
+    metadata: "read",
+    pull_requests: "read",
+    workflows: "write",
+  });
+
+  // Omitting grants preserves the online-request contract; empty grants fail closed on native Git.
+  assert.deepEqual(
+    resolveSelectedRepositoryGrant(registry, "team", "revision-online", singleBinding).permissions,
+    broadPermissions,
+  );
+  assert.throws(
+    () => resolveSelectedRepositoryGrant(registry, "team", "revision-empty", singleBinding, []),
+    /Native Git requires finite repository access with a nonempty network policy/,
   );
 });

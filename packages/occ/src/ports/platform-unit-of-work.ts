@@ -1,4 +1,3 @@
-import type { EgressSendReceiptRepository } from "../egress-send-receipts.ts";
 import type { AgentProvisioningRepository } from "./agent-provisioning.ts";
 import type {
   AgentRepository,
@@ -12,6 +11,7 @@ import type { ConnectionTemplateRepository } from "./connection-templates.ts";
 import type { CredentialClientRepository } from "./credential-clients.ts";
 import type { CredentialSourceRepository } from "./credential-sources.ts";
 import type { InstallationRepository } from "./installations.ts";
+import type { ModelProviderRepository } from "./model-providers.ts";
 import type { NamespaceRepository } from "./namespaces.ts";
 import type { PlatformOperationRepository } from "./platform-operations.ts";
 import { platformReadMethods, type PlatformReadView } from "./platform-read-view.ts";
@@ -19,7 +19,6 @@ import type { PluginReleaseRepository } from "./plugin-releases.ts";
 import type { PresetRepository } from "./presets.ts";
 import type { RepositorySessionRepository } from "./repository-sessions.ts";
 import type { OAuthCredentialRepository } from "./oauth-credentials.ts";
-import type { SecretRepository } from "./secrets.ts";
 import type { ServiceAccountRepository } from "./service-accounts.ts";
 import type {
   AuditEvent,
@@ -36,9 +35,9 @@ export interface PlatformAuditRepository {
 
 export interface PlatformUnitOfWork extends PlatformReadView {
   readonly preparedTokenProof: PreparedTokenCurrentProof;
-  readonly egressSendReceipts: EgressSendReceiptRepository;
   readonly sandboxPolicies: SandboxPolicyRepository;
   readonly installations: InstallationRepository;
+  readonly modelProviders: ModelProviderRepository;
   readonly namespaces: NamespaceRepository;
   readonly configurations: ConfigurationRepository;
   readonly connectionTemplates: ConnectionTemplateRepository;
@@ -47,13 +46,13 @@ export interface PlatformUnitOfWork extends PlatformReadView {
   readonly presets: PresetRepository;
   readonly pluginReleases: PluginReleaseRepository;
   readonly authenticationStates: AuthenticationStateRepository;
-  readonly secrets: SecretRepository;
   readonly credentialSources: CredentialSourceRepository;
   readonly serviceAccounts: ServiceAccountRepository;
   readonly agents: AgentRepository;
   readonly workspaceSetups: WorkspaceSetupRepository;
   readonly revisions: AgentRevisionRepository;
-  readonly iamPolicy: IAMPolicyRepository;
+  readonly iamPolicy: Omit<IAMPolicyRepository, "listRoles" | "listAccessBindings"> &
+    PlatformReadView["iamPolicy"];
   readonly repositorySessions: RepositorySessionRepository;
   readonly provisioning: AgentProvisioningRepository;
   readonly audit: PlatformAuditRepository;
@@ -67,28 +66,26 @@ export function bindPlatformUnitOfWork(
 ): PlatformUnitOfWork {
   return Object.freeze({
     preparedTokenProof: bindRepository(repositories.preparedTokenProof, lifetime, ["current"]),
-    egressSendReceipts: bindRepository(repositories.egressSendReceipts, lifetime, [
-      "find",
-      "insert",
+    sandboxPolicies: bindRepository(repositories.sandboxPolicies, lifetime, [
+      ...platformReadMethods.sandboxPolicies,
       "save",
-      "authorize",
     ]),
-    sandboxPolicies: Object.freeze({
-      ...bindRepository(repositories.sandboxPolicies, lifetime, [
-        ...platformReadMethods.sandboxPolicies,
-        "save",
-      ]),
-      ...(repositories.sandboxPolicies.supportsRepositoryNetworkPolicy === true
-        ? { supportsRepositoryNetworkPolicy: true as const }
-        : {}),
-    }),
     installations: bindRepository(repositories.installations, lifetime, [
       ...platformReadMethods.installations,
+      "holdSandboxNetworkPolicyCeiling",
+      "saveSandboxNetworkPolicyCeiling",
       "createInstallation",
       "selectTokenServiceInstance",
       "holdPrincipalAccount",
       "holdAuthenticationSession",
       "holdIAMConfiguration",
+      "holdCredentialProxyAdmission",
+    ]),
+    modelProviders: bindRepository(repositories.modelProviders, lifetime, [
+      ...platformReadMethods.modelProviders,
+      "createModelProvider",
+      "lockModelProvider",
+      "updateModelProvider",
     ]),
     namespaces: bindRepository(repositories.namespaces, lifetime, [
       ...platformReadMethods.namespaces,
@@ -99,7 +96,6 @@ export function bindPlatformUnitOfWork(
       "listConfigurationIds",
       "hasPresets",
       "hasServiceAccounts",
-      "hasSecrets",
       "hasCredentialSources",
       "transitionNamespaceStatus",
       "noteParticipantsRan",
@@ -122,6 +118,7 @@ export function bindPlatformUnitOfWork(
     pluginReleases: bindRepository(repositories.pluginReleases, lifetime, [
       ...platformReadMethods.pluginReleases,
       "publish",
+      "unpublish",
       "purgeNamespace",
     ]),
     connectionTemplates: bindRepository(repositories.connectionTemplates, lifetime, [
@@ -133,15 +130,30 @@ export function bindPlatformUnitOfWork(
     ]),
     credentialClients: bindRepository(repositories.credentialClients, lifetime, [
       ...platformReadMethods.credentialClients,
+      "lockGitHubPolicy",
+      "lockForGitHubReview",
+      "advanceGitHubPolicy",
+      "githubAssignments",
+      "setGitHubInstallations",
+      "setGitHubLimit",
+      "setGitHubAssignments",
       "lock",
+      "lockReservation",
+      "publish",
+      "failRegistration",
+      "recordOrphan",
       "lockForCleanup",
-      "setCleanup",
+      "deferCleanup",
+      "claimNamespaceCleanups",
+      "lockNamespaceCleanups",
       "create",
       "delete",
     ]),
     oauthCredentials: bindRepository(repositories.oauthCredentials, lifetime, [
       ...platformReadMethods.oauthCredentials,
+      "bringForwardTokenRefresh",
       "createTokenCustody",
+      "recordGrantedScopes",
       "recordTokenSchedule",
     ]),
     authenticationStates: bindRepository(repositories.authenticationStates, lifetime, [
@@ -152,28 +164,17 @@ export function bindPlatformUnitOfWork(
       "releaseOAuth",
       "expire",
     ]),
-    secrets: bindRepository(repositories.secrets, lifetime, [
-      ...platformReadMethods.secrets,
-      "lockSecret",
-      "createSecret",
-      "deleteSecret",
-      "hasReferences",
-    ]),
     credentialSources: bindRepository(repositories.credentialSources, lifetime, [
       ...platformReadMethods.credentialSources,
       "requestOAuthRevocation",
       "confirmOAuthRevocation",
       "lockCredentialSource",
       "createCredentialSource",
+      "listDueGitSources",
+      "deferGitSourceCleanup",
       "markCredentialSourceDeleting",
       "markCredentialSourceReady",
       "updateCredentialSourceConfig",
-      "replaceCredentialSourceSecrets",
-      "recordEgressInstallation",
-      "retireEgressInstallation",
-      "saveCredentialPolicyReduction",
-      "rejectEgressMaterial",
-      "admitEgressSource",
       "deleteCredentialSource",
       "hasReferences",
       "findBlockingReference",
@@ -186,7 +187,7 @@ export function bindPlatformUnitOfWork(
       ...platformReadMethods.serviceAccounts,
       "createServiceAccount",
       "lockServiceAccount",
-      "updateCredential",
+      "setCredentialSource",
       "deleteServiceAccount",
       "hasReferences",
       "findIssuedCredentialBinding",
@@ -199,6 +200,9 @@ export function bindPlatformUnitOfWork(
     ]),
     agents: bindRepository(repositories.agents, lifetime, [
       ...platformReadMethods.agents,
+      ...(typeof repositories.agents.hasDeletedAgent === "function"
+        ? ["hasDeletedAgent" as const]
+        : []),
       "recordPredecessorReplacement",
       "createAgent",
       "lockAgent",

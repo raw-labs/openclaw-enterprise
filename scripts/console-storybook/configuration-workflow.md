@@ -47,7 +47,7 @@ story names and proof limits with the media; refresh it after material UI edits.
 ## Change the shared model in a roster
 
 Open **Pages → Create Agent → Change a roster's shared primary model**. Change
-Model ID, then inspect Advanced settings → Configuration JSON. Defaults and
+Model ID, then inspect Configuration JSON on the Configuration tab. Defaults and
 explicit roster selections share the new primary; inherited selections remain
 omitted. Clear the field and select another model: local policies and ordered
 fallbacks remain. This story simulates the API and does not deploy a runtime.
@@ -56,7 +56,7 @@ fallbacks remain. This story simulates the API and does not deploy a runtime.
 
 Open **Pages → Create Agent → Enter another model ID** (`createModelManual`).
 Follow the [story steps](public/scenario-groups/create-agent.mts) at 1440 and
-390 px without creating an Agent. With invalid `plugins.allow`, try switching
+390 px without creating an Agent. With invalid `plugins.allow` on the **Configuration** tab, try switching
 to the list, then edit Model ID and press Tab. Both drafts should survive.
 Correct the JSON and retry.
 
@@ -123,36 +123,39 @@ Restore valid JSON on that signed-in Agent. At 390 px, open a plugin and focus
 Press Enter to return to the list with **Search plugins** focused. Open another
 plugin and check that **Done** also keeps focus through loading.
 
-At 1440 and 390 px, open a plugin with a saved tool override on the signed-in Agent. Tab to
+At 1440 and 390 px, open a plugin with a saved tool override. Tab to
 **Tool policy** while the tool shows its ID. When its name appears, Enter
-should open that policy. Repeat, moving back to **Filter tools** with Shift+Tab.
-Focus should stay there.
+should open the policy. Repeat using Shift+Tab to reach **Filter tools**.
+It should keep focus.
 
 At both widths, open **Pages → Agent detail → Saved Tool Policy While
-Loading**. The preview is titled **Tool policy while saved tools load**.
-For each check, choose **Reset story** or reload the standalone preview.
-Click **Calendar** and start on `app_calendar/create_event` during
-**Loading tools…**. Close without saving.
+Loading**. Reset before each check. Find `app_calendar/create_event` while
+**Calendar** loads. Close without saving.
 
-- From **Filter tools**, Tab through the summary to the checkbox. Once the
-  name appears, Space should change only this override.
-- From **Filter tools**, Tab to the summary and press Enter. Tab past the checkbox
-  to the Enable dropdown. Its focus and value should survive the rename.
-- Hold the primary mouse button on the summary, away from the switch.
-  Release without moving after the names load. Only **Create event** should open.
-- Repeat, releasing over **Delete event** after the names load. Both stay closed.
-- Hold the checkbox. Follow it if it shifts and release on it after the name
-  loads. Only **Create event** should toggle once.
-- Repeat, releasing outside the checkbox. Neither override should change.
-- Hold **Enable plugin** while tools load. Release on it to disable **Calendar**.
+- Tab to the checkbox after the summary. After loading, Space should toggle
+  only this override.
+- Tab to the summary. Press Enter and Tab past the checkbox
+  to Enable. The dropdown should keep focus and its value after loading.
+- In the tool policy, Tab to **Set reviewer for all tools**. Focus should stay
+  visible there when **Create event** appears. Enter should reach Calendar’s
+  default reviewer without changing the draft.
+- Press the summary outside the switch. Release in place after loading. Only
+  **Create event** should open.
+- Repeat, releasing over **Delete event**. Both should stay closed.
+- Hold the checkbox, follow it if it shifts, and release on it after loading.
+  Only **Create event** should toggle, once.
+- Repeat, releasing outside. Neither override should change.
+- Hold **Enable plugin** while loading. Release on it to disable **Calendar**.
   Repeat, releasing outside. **Calendar** should stay enabled.
 
-In **Pages → Create Agent → Load plugin tools**, choose **Add Calendar**.
-Open **Tool policy** for **Create event**. Choose **Set reviewer for all tools**
-and check that focus moves to Calendar's default reviewer. Select **Human**.
-The tool's reviewer should now show **Human** and remain disabled. Switch the
-default back to **Inherit Harness reviewer**. The tool should show
-**Harness default**.
+In **Pages → Create Agent → Load plugin tools**, choose **Add Calendar**,
+then **Enable all**. Filter by `delete` and choose **Disable matching**.
+Clear the filter. Only **Delete event** should be off.
+
+Open **Tool policy** for **Create event**. Choose **Set reviewer for all tools**.
+Focus should move to Calendar's default reviewer. Select **Human**. The disabled
+tool reviewer should show **Human**. Restore **Inherit Harness reviewer**.
+The tool should show **Harness default**.
 Under **Plugin policies**, check that selectors on each row line up even when
 a label wraps. At 390 px, check that the fields stack in the same order.
 Tab to **Filter tools** and type `create`. Check that the field stays in place when
@@ -202,7 +205,7 @@ simulated saves; they do not prove Controller persistence or runtime behavior.
 To check the error in a short window, open **Pages → Create Agent → GitHub
 repository access with a registered App** at 1024 × 360 and 390 × 360. Under
 **Authentication method**, choose **Service Accounts**. Leave the credential
-field empty. Open **Advanced settings**, use the same nested array as above and
+field empty. Open the **Configuration** tab, use the same nested array as above and
 select `1e400` in **Configuration JSON**. Change **Model ID** and press Tab.
 Before scrolling, check that the selection and the whole error are visible above
 the buttons. Type `2` to replace just the selected number. Repeat with the
@@ -240,31 +243,17 @@ In a tall window, repeat with an extra `x` before the opening brace. Check
 that you can still resize the editor. If you make it too tall to fit alongside
 the error, the caret must stay visible. Leave the corrected draft unsaved.
 
-## Inspect, save, and withdraw repository grants
+## Inspect Namespace repository limits
 
-Open **Inspect Namespace repository limits** in **Pages / Agent detail**. Open
-**View network limits** and check both repository entries. Open **Manage rules**
-to verify that the Agent has no saved repository policy. Its earlier deployment
-requires creating a new Agent for scoped access.
+Open **Inspect Namespace repository limits** in **Pages / Agent detail**.
+Choose **View network limits**. Verify that `example/application` allows
+`read` and `example/tooling` allows `write`. These limits do not grant access
+to the Agent. Choose **Done**, then **Manage rules**. Check that the dialog
+shows network rules without repository controls. To select repositories, use
+the [Agent draft](repository-access-workflow.md).
 
-Open **Save Agent repository access and narrow a grant**. In **Manage rules**,
-set `example/application` to **Read** and `example/tooling` to **Write**. Save
-the repository policy. Reopen **Manage rules**, change tooling to **Read**,
-and select **Refresh policy**. Verify that tooling still shows **Read**, then
-save. The notice gives deployment requirements and explains when a new Agent is
-required. Reopen **Manage rules** and set application to **No access**. The
-story rejects this partial list. Check that the selection remains, then select
-**Discard repository changes** to restore the saved choices.
-Reload the story to reset it. Choose **Deny all repositories** and confirm the
-save. Verify that a saved deny-all list replaces the legacy access summary.
+## Review network rules for managed credentials
 
-In the protected execution story, remove and save the ordinary network rules
-first. Reopen **Manage rules** and select **Withdraw saved repository grants**.
-Use **Back to editing** to return to the saved grants, then open the review
-again. Select **Save deny-all policy** and verify the saved deny-all state. This
-story simulates the Console and API exchange.
-
-Open **Withdraw grants with an unreadable active revision**. Verify that the
-Console reports the active policy as unavailable. In **Manage rules**, review
-withdrawal and check the compatible controller and Worker instructions before
-saving.
+In **Pages / Agent detail**, follow the [Agent policy walkthrough](policy-workflow.md)
+for **Policy Denials Protected** and **Policy Whole Agent Box**. Verify that the
+review identifies restricted ports and shows when saved changes take effect.

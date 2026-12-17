@@ -4,11 +4,11 @@
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { admitRepositoryNetworkPolicy } from "../packages/contracts/src/index.ts";
+import { ANY_EXECUTABLE, admitRepositoryNetworkPolicy } from "../packages/contracts/src/index.ts";
 import {
   boxConfigFiles,
   gitRoute,
-} from "../apps/controller/src/drivers/sandbox/strands-box-config.ts";
+} from "../apps/controller/src/drivers/sandbox/strands-box/config.ts";
 
 function refuse(): never {
   throw new Error("Invalid stock Box render input");
@@ -77,10 +77,10 @@ try {
   if (
     !record(delegation) ||
     !isDeepStrictEqual(Object.keys(delegation).sort(), [
+      "binary",
       "repositoryNetworkPolicyCeiling",
-      "subject",
     ]) ||
-    delegation.subject !== "agent"
+    delegation.binary !== ANY_EXECUTABLE
   ) {
     refuse();
   }

@@ -126,7 +126,7 @@ in the Console reads its current status.
 The OpenClaw Controller owns these transitions. Its selected Compute Driver
 reports infrastructure readiness, but does not choose whether a Namespace is
 ready. An Agent can be created while its Namespace is `provisioning`; deploying
-an Agent requires the Namespace to be `ready`.
+an Agent requires the Namespace to be `ready`. Guided creation of a Dedicated Agent includes deployment, so members and administrators must wait for `ready`.
 
 The console's **Agents** page and **Create Agent** name a Namespace that is not
 `ready`. A `provisioning` Namespace keeps **Create Agent** for drafts that need no
@@ -196,6 +196,12 @@ Installation default Presets that still match their seeded template do not
 block deletion: the request deletes them (this needs `preset:delete`) and
 audits each one. A renamed or edited default counts as a Preset; delete it with
 `DELETE /namespaces/:namespaceId/presets/:presetId`.
+Remove Connection Templates and have an Installation administrator remove
+registered Credential Clients. Active registrations and retired Clients awaiting
+cleanup also block deletion. For a failed registration that never became visible,
+a Driver can support [cleanup during teardown](drivers/namespace-lifecycle.md).
+OCC keeps the reservation until the Driver confirms removal of the original store.
+
 Agent deletion is asynchronous; wait until each deleted Agent disappears from
 reads before retrying Namespace deletion.
 

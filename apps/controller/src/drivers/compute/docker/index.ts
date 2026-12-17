@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type {
   AgentRevision,
+  ExecutionAdmissionRevision,
   ComputeDriver,
   ComputeAgentBinding,
   ComputeRevisionContext,
@@ -36,6 +37,7 @@ import {
   workspaceSetupMainEntry,
   workspaceSetupVerifier,
 } from "../workspace-setup-runtime.ts";
+import { openClawProgram } from "../openclaw-program.ts";
 import { ComputeLifecycleDispatcher } from "../lifecycle-hooks.ts";
 import { nodeProgramArguments } from "../node-program.ts";
 import { discoverHarnessModels } from "../model-discovery.ts";
@@ -410,10 +412,8 @@ function containerTransportToken(inspect: DockerContainerInspect): string | unde
 }
 
 function validTopology(revision: AgentRevision): boolean {
-  return (
-    (revision.harness.id === "openclaw" && revision.harness.mode === "embedded") ||
-    (revision.harness.id === "codex" && revision.harness.mode === "dedicated")
-  );
+  const program = openClawProgram(revision.harness);
+  return program === "gateway" || program === "codex-app-server";
 }
 
 type SettingError = (setting: string, requirement: string) => Error;
@@ -669,7 +669,7 @@ export class DockerComputeDriver implements ComputeDriver {
     configuration: Readonly<OpenClawConfigurationDocument>,
   ): void {
     dockerSetupWorkspace(configuration, callerSettingError);
-    if (harness.id === "codex" && harness.mode === "dedicated") {
+    if (openClawProgram(harness) === "codex-app-server") {
       managedGatewayConfiguration(configuration, configuration, true, callerSettingError);
     }
   }
@@ -680,9 +680,7 @@ export class DockerComputeDriver implements ComputeDriver {
     );
   }
 
-  validateExecutionAdmission(
-    revision: Pick<AgentRevision, "executionAdmission" | "egressPlan">,
-  ): void {
+  validateExecutionAdmission(revision: ExecutionAdmissionRevision): void {
     assertExecutionReleaseAllowed(revision);
   }
 
@@ -1077,11 +1075,9 @@ ${WORKSPACE_SETUP_RUNTIME}`,
         }
         await new Promise<void>((resolve) => setTimeout(resolve, 100));
       }
-      // Leave a setup that outlives this wait running (finding 3109). Native setup holds
-      // OpenClaw's state lock on the retained state volume, and its PID 1 ignores SIGTERM, so
-      // a stop would SIGKILL it with the lock held. Every later setup and Gateway on that
-      // state, in another PID namespace, would then refuse it. The setup bounds its own
-      // native runs; preparation stays unready while it runs and removes it once it exits.
+      // Leave a setup that outlives this wait running (finding 3109). It still owns
+      // initialization of the Agent workspace. The setup bounds its own native runs.
+      // Preparation stays unready while it runs and removes it once it exits.
       return false;
     } finally {
       if (exited || (!started && !(await this.workspaceSetupMayRun(name)))) {
@@ -1091,10 +1087,9 @@ ${WORKSPACE_SETUP_RUNTIME}`,
   }
 
   // Whether a setup whose start request failed may still be running: the request can fail
-  // after Docker started it (for example a lost response), and removal would SIGKILL a setup
-  // that may hold the state lock (finding 3115). When the inspect fails too, it leaves the
-  // container, and the next attempt inspects it again: it reports a running setup pending
-  // and removes a stopped one.
+  // after Docker started it (for example a lost response). Removing a running setup could
+  // interrupt its workspace writes (finding 3115). If the inspect fails too, the next attempt
+  // inspects the container again, waits for a running setup, or removes a stopped one.
   private async workspaceSetupMayRun(name: string): Promise<boolean> {
     try {
       return (await this.container(name))?.State?.Running === true;
@@ -1509,7 +1504,16 @@ ${WORKSPACE_SETUP_RUNTIME}`,
     revision: Readonly<AgentRevision>,
   ): PluginRuntimeSpec | undefined {
     try {
-      return pluginRuntimeSpecForRevision(revision);
+      const runtime = pluginRuntimeSpecForRevision(revision);
+      if (
+        Object.keys(runtime?.importedReleases ?? {}).length ||
+        (runtime?.kind === "codex" && runtime.nativePlugins?.length)
+      ) {
+        throw new Error(
+          "Docker Compute cannot deliver imported plugin files or a local marketplace.",
+        );
+      }
+      return runtime;
     } catch (error) {
       throw new ConfigurationFailure(
         error instanceof Error

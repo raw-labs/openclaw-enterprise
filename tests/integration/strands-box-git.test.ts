@@ -33,7 +33,7 @@ async function destinations(cwd: string, repository: string, access: "read" | "w
     exec: [],
   };
   const delegation = (repo: string, limit: string) => ({
-    subject: "agent",
+    binary: "/**",
     repositoryNetworkPolicyCeiling: [{ repository: repo, access: limit }],
   });
   const paths = ["policy", "delegation", "layout"].map((name) => join(cwd, name + ".json"));
@@ -52,6 +52,18 @@ async function destinations(cwd: string, repository: string, access: "read" | "w
   const denied = await run(process.execPath, args, { allowFailure: true });
   assert.equal(denied.code, 1);
   assert.equal(denied.stdout, "");
+  if (access === "read") {
+    // A standalone Box cannot enforce an executable restriction or accept legacy delegation.
+    for (const selector of [{ binary: "/usr/bin/git" }, { subject: "agent" }]) {
+      await writeFile(
+        paths[1]!,
+        JSON.stringify({ ...delegation(repository, "write"), ...selector }),
+      );
+      const refused = await run(process.execPath, args, { allowFailure: true });
+      assert.equal(refused.code, 1);
+      assert.equal(refused.stdout, "");
+    }
+  }
   const files = JSON.parse(rendered.stdout);
   // Parse the file Box would consume independently of the writer's quoting and layout.
   const { stdout } = await run(
@@ -108,6 +120,23 @@ test("stock Git destinations match real smart HTTP and the remote decides which 
   const readConfig = await destinations(cwd, remote.repository, "read");
   assert.deepEqual(readConfig, read);
 
+  // Fetch into an empty repository so the v2 client must transfer the seed.
+  // A requested v2 header alone cannot distinguish a silent fallback to v0.
+  const v2 = await temporaryDirectory(t, "box-git-v2-");
+  await git(["init", "--initial-branch=main", v2]);
+  const traceStart = remote.trace.length;
+  await run("git", ["-c", "protocol.version=2", "fetch", url, "main"], { cwd: v2, env });
+  assert.equal(remote.trace[traceStart]?.gitProtocol, "version=2");
+  const fetched = await git(["-C", v2, "rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+  assert.equal(fetched.stdout.trim(), seed);
+  const v2Wire = arrivals.splice(0);
+  assert.ok(v2Wire.length >= 3, "expected discovery and at least two upload-pack requests");
+  assert.equal(v2Wire[0], fetchWire[0]);
+  for (const request of v2Wire.slice(1)) {
+    assert.equal(request, fetchWire[1]);
+  }
+  assert.deepEqual([...new Set(observedDestinations(v2Wire))], readConfig);
+
   await git(["reset", "--hard", "FETCH_HEAD"]);
   const commit = async (message: string) => {
     await git([
@@ -122,11 +151,14 @@ test("stock Git destinations match real smart HTTP and the remote decides which 
     ]);
     return (await git(["rev-parse", "HEAD"])).stdout.trim();
   };
-  const branch = "refs/heads/contribution";
+  // A branch can itself be named "refs/heads/contribution". Only its full ref should resolve.
+  const shorterRef = "refs/heads/contribution";
+  const branch = "refs/heads/" + shorterRef;
   const first = await commit("first");
   const push = ["push", "--atomic", url, "HEAD:" + branch];
   await git(push);
   assert.equal(await remote.ref(branch), first);
+  await assert.rejects(remote.ref(shorterRef), { message: "command failed (exit 128)" });
   const wire = [
     "GET " + base + "/info/refs?service=git-receive-pack",
     "POST " + base + "/git-receive-pack",

@@ -25,6 +25,7 @@ interface Frontmatter {
   published?: unknown;
   tags?: unknown;
   last_verified?: unknown;
+  verified_by?: unknown;
   title?: unknown;
   searchable?: unknown;
 }
@@ -60,6 +61,7 @@ interface Page extends PageSource {
   searchable: boolean;
   humanVerified: boolean;
   lastVerified: unknown;
+  verifiedBy: string | undefined;
   ids: Set<string>;
   headingIds: Map<string, HeadingId>;
   parsed: ParsedMarkdown;
@@ -268,6 +270,15 @@ for (const file of walk(docs)) {
       );
     }
   }
+  const verifiedBy = frontmatter?.verified_by;
+  if (
+    verifiedBy !== undefined &&
+    (typeof verifiedBy !== "string" ||
+      !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(verifiedBy) ||
+      verifiedBy.includes("--"))
+  ) {
+    throw new Error(source + ": verified_by must be a GitHub username without @");
+  }
   const text = publicMarkdown(authored, md);
   const parsed: ParsedMarkdown = parseDocsDocument(text, md, { sourceFile: file, root: docs });
   const ids = new Set(parsed.ids);
@@ -290,6 +301,7 @@ for (const file of walk(docs)) {
     searchable: frontmatter?.searchable !== false,
     humanVerified,
     lastVerified,
+    verifiedBy,
     ids,
     headingIds,
     parsed,
@@ -298,6 +310,62 @@ for (const file of walk(docs)) {
   pages.set(source, page);
   pagesByRoute.set(route, page);
 }
+
+function checkScenarioTaxonomy() {
+  const source = "testing/scenario-taxonomy.md";
+  const catalog = "scripts/ci/qa-scenarios.json";
+  const page = pages.get(source);
+  if (!page && !fs.existsSync(catalog)) {
+    return;
+  }
+  if (!page) {
+    throw new Error(`Missing docs/${source} for ${catalog}`);
+  }
+  const { qa, end2end }: { qa: string[]; end2end: string[] } = JSON.parse(
+    fs.readFileSync(catalog, "utf8"),
+  );
+  const expected = new Map<string, string>();
+  for (const name of qa) {
+    expected.set(
+      name,
+      name.startsWith("drivers/") ? "QA Matrix / Drivers" : "QA Matrix / Product features",
+    );
+  }
+  for (const name of end2end) {
+    expected.set(name, "End2End");
+  }
+  if (expected.size !== qa.length + end2end.length) {
+    throw new Error(`Duplicate scenario in ${catalog}`);
+  }
+
+  // Count only the first cell of each table row. Examples can repeat paths in prose.
+  const { tokens } = page.parsed;
+  const headings: string[] = [];
+  for (const [index, token] of tokens.entries()) {
+    if (token.type === "heading_open") {
+      headings.length = Number(token.tag.slice(1)) - 1;
+      headings.push(githubHeadingVisibleText(tokens[index + 1]));
+    }
+    if (token.type !== "tr_open" || tokens[index + 1]?.type !== "td_open") {
+      continue;
+    }
+    const section = headings.slice(1).join(" / ");
+    const name = githubHeadingVisibleText(tokens[index + 2]);
+    if (expected.get(name) !== section) {
+      throw new Error(
+        `docs/${source}: ${name} in ${section} is unknown, repeated or in the wrong section. Check ${catalog}.`,
+      );
+    }
+    expected.delete(name);
+  }
+  if (expected.size) {
+    throw new Error(
+      `docs/${source}: missing scenarios from ${catalog}: ${[...expected.keys()].join(", ")}`,
+    );
+  }
+}
+checkScenarioTaxonomy();
+
 // Former published routes remain usable without retaining duplicate source pages.
 const redirects = config.redirects ?? [];
 if (!Array.isArray(redirects)) {
@@ -636,9 +704,12 @@ if (fs.existsSync(deploymentExamples)) {
 }
 for (const page of pages.values()) {
   if (page.humanVerified) {
+    const reviewer = page.verifiedBy
+      ? `<a href="https://github.com/${page.verifiedBy}" aria-label="Reviewed by @${page.verifiedBy} on GitHub">@${page.verifiedBy}</a>`
+      : "";
     page.html = page.html.replace(
       /<\/h1>/,
-      '$&<details class="human-verification" data-pagefind-ignore>' +
+      '$&<div class="human-verification" data-pagefind-ignore><details>' +
         '<summary><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>' +
         '<span>Human verified</span><span aria-hidden="true">·</span>' +
         '<time datetime="' +
@@ -649,7 +720,9 @@ for (const page of pages.values()) {
         escape(page.lastVerified) +
         "</time>" +
         '<span class="verification-info" aria-hidden="true">ⓘ</span></summary>' +
-        "<p>A human reviewed this page, but it may be out of date. Later edits may not have been reviewed.</p></details>",
+        "<p>A human reviewed this page, but it may be out of date. Later edits may not have been reviewed.</p></details>" +
+        reviewer +
+        "</div>",
     );
   }
 }
